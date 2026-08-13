@@ -1,0 +1,316 @@
+impl Engine {
+    async fn accept_connection(
+        &mut self,
+        hello: Hello,
+        address: SocketAddr,
+        mut writer: WriteHalf<TcpStream>,
+        reader: ReadHalf<TcpStream>,
+    ) {
+        let session_id = rand::rng().random();
+        let approved = WireMessage::Approved {
+            session_id,
+            device_id: self.settings.device_id,
+            device_name: self.settings.device_name.clone(),
+            udp_port: self.settings.listen_port,
+        };
+        if protocol::write_frame(&mut writer, &approved).await.is_err() {
+            return;
+        }
+        let key_id = self
+            .settings
+            .peers
+            .iter()
+            .find_map(|peer| {
+                normalize_address(&peer.address, self.settings.listen_port)
+                    .ok()
+                    .filter(|peer_address| peer_address.ip() == address.ip())
+                    .map(|_| peer.id)
+            })
+            .unwrap_or(hello.device_id);
+        let connection = make_connection(
+            key_id,
+            hello.clone(),
+            address,
+            session_id,
+            writer,
+            reader,
+            self.event_tx.clone(),
+            false,
+        );
+        self.install_connection(connection).await;
+    }
+
+    async fn approve(&mut self, id: DeviceId) -> Result<(), String> {
+        let pending = self
+            .pending
+            .remove(&id)
+            .ok_or("approval request no longer exists")?;
+        self.settings.approve(id);
+        self.persist()?;
+        self.accept_connection(
+            pending.hello,
+            pending.address,
+            pending.writer,
+            pending.reader,
+        )
+        .await;
+        Ok(())
+    }
+
+    async fn reject(&mut self, id: DeviceId) -> Result<(), String> {
+        let mut pending = self
+            .pending
+            .remove(&id)
+            .ok_or("approval request no longer exists")?;
+        protocol::write_frame(
+            &mut pending.writer,
+            &WireMessage::Rejected {
+                reason: "rejected by user".to_owned(),
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    async fn add_peer(&mut self, peer: PeerConfig) -> Result<DeviceId, String> {
+        if self
+            .settings
+            .peers
+            .iter()
+            .any(|existing| existing.address == peer.address)
+        {
+            return Err("a peer with this address already exists".to_owned());
+        }
+        let id = peer.id;
+        self.settings.peers.push(peer.clone());
+        self.persist()?;
+        self.rebuild_capture_barriers().await;
+        self.refresh_snapshot();
+        if peer.enabled && self.connection_key_for_peer(id).is_none() {
+            self.spawn_connect(peer);
+        }
+        Ok(id)
+    }
+
+    async fn update_peer(&mut self, peer: PeerConfig) -> Result<(), String> {
+        let enabled = peer.enabled;
+        let id = peer.id;
+        let endpoint_changed = self
+            .settings
+            .peer(id)
+            .ok_or("peer not found")?
+            .address
+            != peer.address;
+        let connection_id = self.connection_key_for_peer(id);
+        if !enabled || endpoint_changed {
+            if self
+                .control
+                .as_ref()
+                .is_some_and(|control| control.active_peer == id)
+            {
+                self.release_control().await;
+            }
+            if let Some(connection_id) = connection_id {
+                if self
+                    .receiving
+                    .as_ref()
+                    .is_some_and(|receiving| receiving.device_id == connection_id)
+                {
+                    if let Some(receiving) = self.receiving.take() {
+                        self.destroy_receiving(receiving).await;
+                    }
+                }
+                self.connections.remove(&connection_id);
+            }
+        }
+        let existing = self.settings.peer_mut(id).ok_or("peer not found")?;
+        *existing = peer.clone();
+        self.persist()?;
+        self.rebuild_capture_barriers().await;
+        self.refresh_snapshot();
+        if enabled && self.connection_key_for_peer(id).is_none() {
+            self.spawn_connect(peer);
+        }
+        Ok(())
+    }
+
+    async fn remove_peer(&mut self, id: DeviceId) -> Result<(), String> {
+        let connection_id = self.connection_key_for_peer(id);
+        self.release_control().await;
+        if let Some(connection_id) = connection_id {
+            if self
+                .receiving
+                .as_ref()
+                .is_some_and(|receiving| receiving.device_id == connection_id)
+            {
+                if let Some(receiving) = self.receiving.take() {
+                    self.destroy_receiving(receiving).await;
+                }
+            }
+            self.connections.remove(&connection_id);
+        }
+        self.settings.remove_peer(id).ok_or("peer not found")?;
+        self.persist()?;
+        self.rebuild_capture_barriers().await;
+        self.refresh_snapshot();
+        Ok(())
+    }
+
+    async fn update_settings(
+        &mut self,
+        device_name: String,
+        listen_port: u16,
+        clipboard_enabled: bool,
+    ) -> Result<(), String> {
+        if listen_port == 0 {
+            return Err("listen port must be between 1 and 65535".to_owned());
+        }
+        self.settings.device_name = device_name.trim().to_owned();
+        self.settings.listen_port = listen_port;
+        self.settings.clipboard_enabled = clipboard_enabled;
+        if let Some(clipboard) = &self.clipboard {
+            let _ = clipboard.set_enabled(clipboard_enabled);
+        }
+        self.persist()?;
+        self.refresh_snapshot();
+        Ok(())
+    }
+
+    async fn rebuild_capture_barriers(&mut self) {
+        if let Some(capture) = self.capture.as_mut() {
+            let handles = self.capture_handles.keys().copied().collect::<Vec<_>>();
+            for handle in handles {
+                let _ = capture.destroy(handle).await;
+            }
+            self.capture_handles.clear();
+            for peer in self.settings.peers.iter().filter(|peer| peer.enabled) {
+                let handle = self.next_handle;
+                self.next_handle += 1;
+                if capture
+                    .create(handle, to_capture_edge(peer.edge))
+                    .await
+                    .is_ok()
+                {
+                    self.capture_handles.insert(handle, peer.id);
+                }
+            }
+        }
+    }
+
+    async fn release_control(&mut self) {
+        let Some(control) = self.control.take() else {
+            if let Some(capture) = self.capture.as_mut() {
+                let _ = capture.release().await;
+            }
+            return;
+        };
+        if let Some(connection) = self
+            .connection_key_for_peer(control.active_peer)
+            .and_then(|id| self.connections.get(&id))
+        {
+            self.send_control(
+                control.active_peer,
+                WireMessage::Leave {
+                    session_id: connection.session_id,
+                    transfer_id: control.transfer_id,
+                },
+            );
+        }
+        if let Some(capture) = self.capture.as_mut() {
+            let _ = capture.release().await;
+        }
+        self.snapshot.active_peer = None;
+        self.set_peer_status(control.active_peer, PeerStatus::Connected, None);
+        self.switch_monitor(control.active_peer, true);
+    }
+
+    async fn destroy_receiving(&mut self, mut receiving: ReceivingState) {
+        if let Some(emulation) = self.emulation.as_mut() {
+            for button in receiving.pressed_buttons.drain() {
+                let _ = emulation
+                    .consume(
+                        input_event::Event::Pointer(input_event::PointerEvent::Button {
+                            time: 0,
+                            button,
+                            state: 0,
+                        }),
+                        receiving.return_handle,
+                    )
+                    .await;
+            }
+            emulation.destroy(receiving.return_handle).await;
+        }
+        if let Some(capture) = self.capture.as_mut() {
+            let _ = capture.destroy(receiving.return_handle).await;
+        }
+        self.snapshot.controlled_by = None;
+        self.set_peer_status(receiving.device_id, PeerStatus::Connected, None);
+        self.switch_monitor(receiving.device_id, true);
+    }
+
+    async fn disconnect(&mut self, id: DeviceId, error: String) {
+        let peer_id = self.peer_id_for_connection(id);
+        self.connections.remove(&id);
+        if self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.active_peer == peer_id)
+        {
+            self.release_control().await;
+        }
+        if self
+            .receiving
+            .as_ref()
+            .is_some_and(|receiving| receiving.device_id == id)
+        {
+            if let Some(receiving) = self.receiving.take() {
+                self.destroy_receiving(receiving).await;
+            }
+        }
+        self.set_peer_status(peer_id, PeerStatus::Disconnected, Some(error));
+        if let Some(peer) = self
+            .settings
+            .peer(peer_id)
+            .filter(|peer| peer.enabled)
+            .cloned()
+        {
+            let tx = self.event_tx.clone();
+            let settings = self.settings.clone();
+            tokio::task::spawn_local(async move {
+                sleep(Duration::from_secs(2)).await;
+                connect_peer(peer, settings, tx).await;
+            });
+        }
+    }
+
+    async fn drain_clipboard(&mut self) {
+        if !self.settings.clipboard_enabled {
+            return;
+        }
+        let payloads = if let Some(clipboard) = &self.clipboard {
+            let mut payloads = Vec::new();
+            while let Ok(Some(payload)) = clipboard.try_recv() {
+                payloads.push(payload);
+            }
+            payloads
+        } else {
+            Vec::new()
+        };
+        for payload in payloads {
+            let ids = self.connections.keys().copied().collect::<Vec<_>>();
+            for id in ids {
+                if let Some(connection) = self.connections.get(&id) {
+                    self.send_control(
+                        id,
+                        WireMessage::Clipboard {
+                            session_id: connection.session_id,
+                            sequence: self.next_sequence,
+                            payload: payload.clone(),
+                        },
+                    );
+                    self.next_sequence = self.next_sequence.wrapping_add(1);
+                }
+            }
+        }
+    }
+}

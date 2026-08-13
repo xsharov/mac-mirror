@@ -1,0 +1,257 @@
+mod clipboard;
+mod config;
+mod engine;
+mod model;
+mod monitor;
+mod permissions;
+mod protocol;
+
+use std::net::{IpAddr, SocketAddr};
+
+use engine::{EngineHandle, EngineSnapshot};
+use model::{DeviceId, Edge, PeerConfig};
+use serde::Deserialize;
+use tauri::{Manager, RunEvent};
+
+struct AppState {
+    engine: EngineHandle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddPeerRequest {
+    address: String,
+    #[serde(default)]
+    name: String,
+    edge: Edge,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatePeerRequest {
+    id: DeviceId,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    edge: Option<Edge>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    monitor_id: Option<Option<String>>,
+    #[serde(default)]
+    local_source: Option<Option<u32>>,
+    #[serde(default)]
+    remote_source: Option<Option<u32>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsRequest {
+    device_name: String,
+    listen_port: u16,
+    clipboard_enabled: bool,
+}
+
+#[tauri::command]
+fn get_snapshot(state: tauri::State<'_, AppState>) -> Result<EngineSnapshot, String> {
+    state.engine.request(engine::EngineCommand::GetSnapshot)
+}
+
+#[tauri::command]
+fn add_peer(
+    request: AddPeerRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<DeviceId, String> {
+    validate_address(&request.address)?;
+    let mut peer = PeerConfig::new(request.address.trim(), request.edge);
+    peer.name = request.name.trim().to_owned();
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::AddPeer(peer, reply))?
+}
+
+#[tauri::command]
+fn update_peer(
+    request: UpdatePeerRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let snapshot = state.engine.request(engine::EngineCommand::GetSnapshot)?;
+    let mut peer = snapshot
+        .settings
+        .peer(request.id)
+        .cloned()
+        .ok_or("peer not found")?;
+    if let Some(name) = request.name {
+        peer.name = name.trim().to_owned();
+    }
+    if let Some(address) = request.address {
+        validate_address(&address)?;
+        peer.address = address.trim().to_owned();
+    }
+    if let Some(edge) = request.edge {
+        peer.edge = edge;
+    }
+    if let Some(enabled) = request.enabled {
+        peer.enabled = enabled;
+    }
+    if let Some(monitor_id) = request.monitor_id {
+        peer.monitor_id = monitor_id.filter(|id| !id.trim().is_empty());
+    }
+    if let Some(source) = request.local_source {
+        peer.local_source = source;
+    }
+    if let Some(source) = request.remote_source {
+        peer.remote_source = source;
+    }
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::UpdatePeer(peer, reply))?
+}
+
+#[tauri::command]
+fn remove_peer(id: DeviceId, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::RemovePeer(id, reply))?
+}
+
+#[tauri::command]
+fn approve_connection(
+    device_id: DeviceId,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::Approve(device_id, reply))?
+}
+
+#[tauri::command]
+fn reject_connection(device_id: DeviceId, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::Reject(device_id, reply))?
+}
+
+#[tauri::command]
+fn update_settings(
+    request: SettingsRequest,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::UpdateSettings {
+            device_name: request.device_name,
+            listen_port: request.listen_port,
+            clipboard_enabled: request.clipboard_enabled,
+            reply,
+        })??;
+    state.engine.shutdown_and_wait()?;
+    app.restart()
+}
+
+#[tauri::command]
+fn release_capture(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.engine.send(engine::EngineCommand::Release)
+}
+
+#[tauri::command]
+fn request_permissions() -> permissions::PermissionState {
+    permissions::request()
+}
+
+#[tauri::command]
+fn get_permissions() -> permissions::PermissionState {
+    permissions::state()
+}
+
+#[tauri::command]
+async fn list_monitors() -> Result<Vec<monitor::MonitorInfo>, String> {
+    tauri::async_runtime::spawn_blocking(monitor::list_monitors)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn set_monitor_input(monitor_id: String, source: u16) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || monitor::set_input(&monitor_id, source))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn get_monitor_input(monitor_id: String) -> Result<u16, String> {
+    tauri::async_runtime::spawn_blocking(move || monitor::get_input(&monitor_id))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn toggle_monitor_input(monitor_id: String, first: u16, second: u16) -> Result<u16, String> {
+    tauri::async_runtime::spawn_blocking(move || monitor::toggle_input(&monitor_id, first, second))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+pub fn run() {
+    let store = config::ConfigStore::at_default_location().expect("configuration path");
+    let settings = store.load_or_create().expect("configuration");
+    let engine = EngineHandle::start(store, settings).expect("input engine");
+    let app = tauri::Builder::default()
+        .manage(AppState { engine })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            add_peer,
+            update_peer,
+            remove_peer,
+            approve_connection,
+            reject_connection,
+            update_settings,
+            release_capture,
+            request_permissions,
+            get_permissions,
+            list_monitors,
+            set_monitor_input,
+            get_monitor_input,
+            toggle_monitor_input
+        ])
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Ok(resources) = app.path().resource_dir() {
+                let m1ddc = resources.join("m1ddc");
+                if m1ddc.is_file() {
+                    monitor::configure_m1ddc_path(m1ddc);
+                }
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("tauri application");
+    let engine_handle = app.state::<AppState>().engine.clone();
+    app.run(|app, event| {
+        if matches!(event, RunEvent::ExitRequested { .. }) {
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = state.engine.send(engine::EngineCommand::Shutdown);
+            }
+        }
+    });
+    let _ = engine_handle.shutdown_and_wait();
+}
+
+fn validate_address(address: &str) -> Result<(), String> {
+    let address = address.trim();
+    if address.parse::<IpAddr>().is_ok() || address.parse::<SocketAddr>().is_ok() {
+        Ok(())
+    } else {
+        Err("enter a numeric LAN IP address, optionally followed by :port".to_owned())
+    }
+}
