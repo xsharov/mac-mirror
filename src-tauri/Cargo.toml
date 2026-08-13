@@ -14,7 +14,7 @@ name = "lan-mouse-next"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = "2.6.3"
+tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
 arboard = "3.6.1"
@@ -48,4 +48,3 @@ windows = { version = "0.61.3", features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
 libc = "0.2.177"
-
