@@ -115,10 +115,11 @@ impl Engine {
                 }
                 let emulation_created = self
                     .emulation
-                    .as_mut()
+                    .as_ref()
                     .expect("emulation checked")
                     .create(handle as EmulationHandle)
-                    .await;
+                    .await
+                    .is_ok();
                 if !emulation_created {
                     if let Some(capture) = self.capture.as_mut() {
                         let _ = capture.destroy(handle).await;
@@ -136,7 +137,6 @@ impl Engine {
                     device_id: id,
                     transfer_id,
                     return_handle: handle,
-                    last_sequence: None,
                     last_reliable_sequence: None,
                     pressed_buttons: HashSet::new(),
                 });
@@ -266,15 +266,15 @@ impl Engine {
         if receiving.device_id != id || receiving.transfer_id != transfer_id {
             return;
         }
-        let last_sequence = if reliable {
-            &mut receiving.last_reliable_sequence
-        } else {
-            &mut receiving.last_sequence
-        };
-        if last_sequence.is_some_and(|last| sequence <= last) {
-            return;
+        if reliable {
+            if receiving
+                .last_reliable_sequence
+                .is_some_and(|last| sequence <= last)
+            {
+                return;
+            }
+            receiving.last_reliable_sequence = Some(sequence);
         }
-        *last_sequence = Some(sequence);
         let receiving_handle = receiving.return_handle;
         if let protocol::InputEvent::Pointer(protocol::PointerEvent::Button {
                 button,
@@ -288,10 +288,13 @@ impl Engine {
                 receiving.pressed_buttons.insert(button);
             }
         }
-        if let Some(emulation) = self.emulation.as_mut() {
-            let _ = emulation
-                .consume(event.into(), receiving_handle)
-                .await;
+        if let Some(emulation) = self.emulation.as_ref() {
+            if let Err(error) = emulation.consume(
+                normalize_emulated_input(event).into(),
+                receiving_handle,
+            ) {
+                self.set_error(error);
+            }
         }
     }
 
@@ -349,6 +352,7 @@ impl Engine {
                     active_peer: peer_id,
                     transfer_id,
                     acknowledged: false,
+                    pressed_keys: HashSet::new(),
                 });
                 self.snapshot.active_peer = Some(peer_id);
                 self.set_peer_status(peer_id, PeerStatus::SendingInput, None);
@@ -368,13 +372,23 @@ impl Engine {
                 );
             }
             CaptureEvent::Input(input) => {
-                let Some(control) = self.control.as_ref() else {
+                let Some((active_peer, transfer_id, acknowledged)) = self
+                    .control
+                    .as_ref()
+                    .map(|control| {
+                        (
+                            control.active_peer,
+                            control.transfer_id,
+                            control.acknowledged,
+                        )
+                    })
+                else {
                     return;
                 };
-                if control.active_peer != peer_id {
+                if active_peer != peer_id {
                     return;
                 }
-                if !control.acknowledged {
+                if !acknowledged {
                     if let Some(connection) = self
                         .connection_key_for_peer(peer_id)
                         .and_then(|id| self.connections.get(&id))
@@ -383,7 +397,7 @@ impl Engine {
                             peer_id,
                             WireMessage::Enter {
                                 session_id: connection.session_id,
-                                transfer_id: control.transfer_id,
+                                transfer_id,
                                 edge: self
                                     .settings
                                     .peer(peer_id)
@@ -395,51 +409,74 @@ impl Engine {
                     }
                     return;
                 }
-                self.send_input(peer_id, control.transfer_id, input.into())
-                    .await;
+                let input = normalize_captured_input(input.into());
+                if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
+                    key,
+                    state,
+                    ..
+                }) = input
+                {
+                    if let Some(control) = self.control.as_mut() {
+                        if state == 0 {
+                            control.pressed_keys.remove(&key);
+                        } else {
+                            control.pressed_keys.insert(key);
+                        }
+                    }
+                }
+                self.send_input(peer_id, transfer_id, input);
             }
         }
     }
 
-    async fn send_input(
+    fn send_input(
         &mut self,
         id: DeviceId,
         transfer_id: TransferId,
         event: protocol::InputEvent,
     ) {
-        let Some(connection) = self
+        let Some((session_id, udp_address)) = self
             .connection_key_for_peer(id)
             .and_then(|key| self.connections.get(&key))
+            .map(|connection| (connection.session_id, connection.udp_address))
         else {
             return;
         };
-        let session_id = connection.session_id;
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1);
-        if matches!(event, protocol::InputEvent::Keyboard(_))
-            || matches!(
-                event,
-                protocol::InputEvent::Pointer(protocol::PointerEvent::Button { .. })
-            )
-        {
-            self.send_control(
-                id,
-                WireMessage::Input {
-                    session_id,
-                    transfer_id,
-                    sequence,
-                    event,
-                },
-            );
-            return;
-        }
-        let Some(socket) = self.udp_socket.as_ref() else {
+        let Some(sender) = self.udp_sender.as_ref() else {
             return;
         };
         let datagram = InputDatagram::new(session_id, transfer_id, sequence, event);
         if let Ok(bytes) = protocol::encode_datagram(&datagram) {
-            let _ = socket.send_to(&bytes, connection.udp_address).await;
+            let _ = sender.send((udp_address, bytes));
         }
+    }
+
+    fn send_reliable_input(
+        &mut self,
+        id: DeviceId,
+        transfer_id: TransferId,
+        event: protocol::InputEvent,
+    ) {
+        let Some(session_id) = self
+            .connection_key_for_peer(id)
+            .and_then(|key| self.connections.get(&key))
+            .map(|connection| connection.session_id)
+        else {
+            return;
+        };
+        let sequence = self.next_sequence;
+        self.next_sequence = self.next_sequence.wrapping_add(1);
+        self.send_control(
+            id,
+            WireMessage::Input {
+                session_id,
+                transfer_id,
+                sequence,
+                event,
+            },
+        );
     }
 
     fn send_control(&self, id: DeviceId, message: WireMessage) {

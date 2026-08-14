@@ -61,6 +61,12 @@ async fn connect_peer(
             return;
         }
     };
+    if let Err(error) = stream.set_nodelay(true) {
+        let _ = event_tx
+            .send(NetworkEvent::ConnectFailed(peer.id, error.to_string()))
+            .await;
+        return;
+    }
     let peer_address = stream.peer_addr().unwrap_or(address);
     let (mut reader, mut writer) = tokio::io::split(stream);
     if let Err(error) = protocol::write_frame(
@@ -150,6 +156,12 @@ fn spawn_tcp_listener(listener: TcpListener, event_tx: tokio_mpsc::Sender<Networ
                     continue;
                 }
             };
+            if let Err(error) = stream.set_nodelay(true) {
+                let _ = event_tx
+                    .send(NetworkEvent::ListenerError(error.to_string()))
+                    .await;
+                continue;
+            }
             let tx = event_tx.clone();
             tokio::task::spawn_local(async move {
                 let (mut reader, mut writer) = tokio::io::split(stream);
@@ -269,7 +281,7 @@ fn spawn_udp_receiver(
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
 ) {
     tokio::task::spawn_local(async move {
-        let mut buffer = vec![0_u8; protocol::MAX_DATAGRAM_SIZE];
+        let mut buffer = [0_u8; protocol::MAX_DATAGRAM_SIZE];
         loop {
             let Ok((length, address)) = socket.recv_from(&mut buffer).await else {
                 break;
@@ -279,4 +291,21 @@ fn spawn_udp_receiver(
             }
         }
     });
+}
+
+fn spawn_udp_sender(
+    socket: std::sync::Arc<UdpSocket>,
+) -> tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)> {
+    let (tx, mut rx) = tokio_mpsc::unbounded_channel::<(
+        SocketAddr,
+        protocol::EncodedInputDatagram,
+    )>();
+    tokio::task::spawn_local(async move {
+        while let Some((address, datagram)) = rx.recv().await {
+            if let Err(error) = socket.send_to(datagram.as_ref(), address).await {
+                log::warn!("input send failed: {error}");
+            }
+        }
+    });
+    tx
 }

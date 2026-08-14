@@ -25,7 +25,7 @@ impl Engine {
             next_sequence: 1,
             event_rx,
             event_tx,
-            udp_socket: None,
+            udp_sender: None,
             monitor_tx,
             shutdown_reply: None,
             shutting_down: false,
@@ -41,7 +41,7 @@ impl Engine {
             let capture_backend = platform_capture_backend();
             match InputCapture::new(capture_backend).await {
                 Ok(capture) => {
-                    self.capture = Some(capture);
+                    self.capture = Some(CaptureService::start(capture));
                     self.snapshot.capture_ready = true;
                     capture_started = true;
                 }
@@ -52,7 +52,7 @@ impl Engine {
             let emulation_backend = platform_emulation_backend();
             match InputEmulation::new(emulation_backend).await {
                 Ok(emulation) => {
-                    self.emulation = Some(emulation);
+                    self.emulation = Some(EmulationService::start(emulation));
                     self.snapshot.emulation_ready = true;
                 }
                 Err(error) => self.set_error(format!("input emulation unavailable: {error}")),
@@ -69,7 +69,7 @@ impl Engine {
             Ok(socket) => {
                 let socket = std::sync::Arc::new(socket);
                 spawn_udp_receiver(socket.clone(), self.event_tx.clone());
-                self.udp_socket = Some(socket);
+                self.udp_sender = Some(spawn_udp_sender(socket.clone()));
             }
             Err(error) => {
                 self.set_error(format!("cannot listen for input on {bind}: {error}"));
@@ -119,10 +119,10 @@ impl Engine {
             }
         }
         self.release_control().await;
-        if let Some(emulation) = self.emulation.as_mut() {
+        if let Some(emulation) = self.emulation.as_ref() {
             emulation.terminate().await;
         }
-        if let Some(capture) = self.capture.as_mut() {
+        if let Some(capture) = self.capture.as_ref() {
             let _ = capture.terminate().await;
         }
         if let Some(reply) = self.shutdown_reply.take() {

@@ -1,5 +1,5 @@
 async fn next_capture(
-    capture: &mut Option<InputCapture>,
+    capture: &mut Option<CaptureService>,
 ) -> Option<Result<(CaptureHandle, CaptureEvent), input_capture::CaptureError>> {
     match capture {
         Some(capture) => capture.next().await,
@@ -57,6 +57,51 @@ fn to_capture_edge(edge: Edge) -> input_capture::Position {
         Edge::Right => input_capture::Position::Right,
         Edge::Top => input_capture::Position::Top,
         Edge::Bottom => input_capture::Position::Bottom,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn normalize_captured_input(event: protocol::InputEvent) -> protocol::InputEvent {
+    invert_scroll(event)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn normalize_captured_input(event: protocol::InputEvent) -> protocol::InputEvent {
+    event
+}
+
+#[cfg(target_os = "macos")]
+fn normalize_emulated_input(event: protocol::InputEvent) -> protocol::InputEvent {
+    invert_scroll(event)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn normalize_emulated_input(event: protocol::InputEvent) -> protocol::InputEvent {
+    event
+}
+
+#[cfg(target_os = "macos")]
+fn invert_scroll(event: protocol::InputEvent) -> protocol::InputEvent {
+    match event {
+        protocol::InputEvent::Pointer(protocol::PointerEvent::Axis {
+            time,
+            axis: 0,
+            value,
+        }) => {
+            protocol::InputEvent::Pointer(protocol::PointerEvent::Axis {
+                time,
+                axis: 0,
+                value: -value,
+            })
+        }
+        protocol::InputEvent::Pointer(protocol::PointerEvent::AxisDiscrete120 {
+            axis: 0,
+            value,
+        }) => protocol::InputEvent::Pointer(protocol::PointerEvent::AxisDiscrete120 {
+            axis: 0,
+            value: -value,
+        }),
+        event => event,
     }
 }
 

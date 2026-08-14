@@ -204,14 +204,36 @@ impl Engine {
             }
             return;
         };
-        if let Some(connection) = self
+        let session_id = self
             .connection_key_for_peer(control.active_peer)
             .and_then(|id| self.connections.get(&id))
-        {
+            .map(|connection| connection.session_id);
+        if session_id.is_some() {
+            for key in control.pressed_keys {
+                self.send_reliable_input(
+                    control.active_peer,
+                    control.transfer_id,
+                    protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
+                        time: 0,
+                        key,
+                        state: 0,
+                    }),
+                );
+            }
+            self.send_reliable_input(
+                control.active_peer,
+                control.transfer_id,
+                protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Modifiers {
+                    depressed: 0,
+                    latched: 0,
+                    locked: 0,
+                    group: 0,
+                }),
+            );
             self.send_control(
                 control.active_peer,
                 WireMessage::Leave {
-                    session_id: connection.session_id,
+                    session_id: session_id.expect("connection checked"),
                     transfer_id: control.transfer_id,
                 },
             );
@@ -225,7 +247,7 @@ impl Engine {
     }
 
     async fn destroy_receiving(&mut self, mut receiving: ReceivingState) {
-        if let Some(emulation) = self.emulation.as_mut() {
+        if let Some(emulation) = self.emulation.as_ref() {
             for button in receiving.pressed_buttons.drain() {
                 let _ = emulation
                     .consume(
@@ -235,8 +257,7 @@ impl Engine {
                             state: 0,
                         }),
                         receiving.return_handle,
-                    )
-                    .await;
+                    );
             }
             emulation.destroy(receiving.return_handle).await;
         }

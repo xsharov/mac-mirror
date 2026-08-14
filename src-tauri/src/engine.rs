@@ -17,7 +17,7 @@ use serde::Serialize;
 use tokio::{
     io::{ReadHalf, WriteHalf},
     net::{TcpListener, TcpStream, UdpSocket},
-    sync::mpsc as tokio_mpsc,
+    sync::{mpsc as tokio_mpsc, oneshot},
     task::LocalSet,
     time::{MissedTickBehavior, interval, sleep, timeout},
 };
@@ -235,13 +235,13 @@ struct ControlState {
     active_peer: DeviceId,
     transfer_id: TransferId,
     acknowledged: bool,
+    pressed_keys: HashSet<u32>,
 }
 
 struct ReceivingState {
     device_id: DeviceId,
     transfer_id: TransferId,
     return_handle: CaptureHandle,
-    last_sequence: Option<u64>,
     last_reliable_sequence: Option<u64>,
     pressed_buttons: HashSet<u32>,
 }
@@ -251,8 +251,8 @@ struct Engine {
     settings: AppSettings,
     command_rx: Receiver<EngineCommand>,
     snapshot: EngineSnapshot,
-    capture: Option<InputCapture>,
-    emulation: Option<InputEmulation>,
+    capture: Option<CaptureService>,
+    emulation: Option<EmulationService>,
     clipboard: Option<ClipboardService>,
     connections: HashMap<DeviceId, Connection>,
     pending: HashMap<DeviceId, PendingConnection>,
@@ -263,13 +263,15 @@ struct Engine {
     next_sequence: u64,
     event_rx: tokio_mpsc::Receiver<NetworkEvent>,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-    udp_socket: Option<std::sync::Arc<UdpSocket>>,
+    udp_sender: Option<tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)>>,
     monitor_tx: Sender<(String, u16)>,
     shutdown_reply: Option<Sender<()>>,
     shutting_down: bool,
 }
 
 include!("engine/lifecycle.rs");
+
+include!("engine/services.rs");
 
 include!("engine/io.rs");
 
