@@ -24,6 +24,7 @@
     deviceNameInput: byId("deviceNameInput"),
     listenPortInput: byId("listenPortInput"),
     clipboardInput: byId("clipboardInput"),
+    windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
     monitorList: byId("monitorList"),
     refreshMonitorsButton: byId("refreshMonitorsButton"),
     permissionCard: byId("permissionCard"),
@@ -126,7 +127,8 @@
       settings: {
         deviceName: text(value(settings, "deviceName", "device_name", "name"), "This computer"),
         listenPort: numeric(value(settings, "listenPort", "listen_port", "port")) || 4242,
-        clipboardEnabled: value(settings, "clipboardEnabled", "clipboard_enabled") !== false
+        clipboardEnabled: value(settings, "clipboardEnabled", "clipboard_enabled") !== false,
+        windowsLayoutSwitch: value(settings, "windowsLayoutSwitch", "windows_layout_switch") !== false
       },
       peers: asArray(value(snapshot, "peers") || value(settings, "peers")).map(normalizePeer),
       approvals: asArray(value(snapshot, "pendingApprovals", "pending_approvals", "approvals")).map(normalizeApproval),
@@ -289,6 +291,7 @@
     elements.deviceNameInput.value = settings.deviceName;
     elements.listenPortInput.value = settings.listenPort;
     elements.clipboardInput.checked = settings.clipboardEnabled;
+    elements.windowsLayoutSwitchInput.checked = settings.windowsLayoutSwitch;
   }
 
   function renderMonitors() {
@@ -405,7 +408,8 @@
     const request = {
       deviceName: elements.deviceNameInput.value.trim(),
       listenPort: Number(elements.listenPortInput.value),
-      clipboardEnabled: elements.clipboardInput.checked
+      clipboardEnabled: elements.clipboardInput.checked,
+      windowsLayoutSwitch: elements.windowsLayoutSwitchInput.checked
     };
     try {
       await action(event.submitter, () => call("update_settings", { request }), "Settings saved; service restarted");

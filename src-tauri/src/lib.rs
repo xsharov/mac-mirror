@@ -52,6 +52,12 @@ struct SettingsRequest {
     device_name: String,
     listen_port: u16,
     clipboard_enabled: bool,
+    #[serde(default = "enabled_by_default")]
+    windows_layout_switch: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 #[tauri::command]
@@ -146,6 +152,7 @@ fn update_settings(
             device_name: request.device_name,
             listen_port: request.listen_port,
             clipboard_enabled: request.clipboard_enabled,
+            windows_layout_switch: request.windows_layout_switch,
             reply,
         })??;
     state.engine.shutdown_and_wait()?;

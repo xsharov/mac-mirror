@@ -161,6 +161,7 @@ impl Engine {
         device_name: String,
         listen_port: u16,
         clipboard_enabled: bool,
+        windows_layout_switch: bool,
     ) -> Result<(), String> {
         if listen_port == 0 {
             return Err("listen port must be between 1 and 65535".to_owned());
@@ -168,6 +169,7 @@ impl Engine {
         self.settings.device_name = device_name.trim().to_owned();
         self.settings.listen_port = listen_port;
         self.settings.clipboard_enabled = clipboard_enabled;
+        self.settings.windows_layout_switch = windows_layout_switch;
         if let Some(clipboard) = &self.clipboard {
             let _ = clipboard.set_enabled(clipboard_enabled);
         }

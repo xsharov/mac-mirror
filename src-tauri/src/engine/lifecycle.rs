@@ -161,10 +161,16 @@ impl Engine {
                     device_name,
                     listen_port,
                     clipboard_enabled,
+                    windows_layout_switch,
                     reply,
                 } => {
                     let result = self
-                        .update_settings(device_name, listen_port, clipboard_enabled)
+                        .update_settings(
+                            device_name,
+                            listen_port,
+                            clipboard_enabled,
+                            windows_layout_switch,
+                        )
                         .await;
                     let _ = reply.send(result);
                 }

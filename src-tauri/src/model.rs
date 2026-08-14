@@ -174,6 +174,7 @@ pub struct AppSettings {
     pub device_name: String,
     pub listen_port: u16,
     pub clipboard_enabled: bool,
+    pub windows_layout_switch: bool,
     pub approved_device_ids: Vec<DeviceId>,
     pub peers: Vec<PeerConfig>,
 }
@@ -212,6 +213,7 @@ impl Default for AppSettings {
             device_name: default_device_name(),
             listen_port: DEFAULT_LISTEN_PORT,
             clipboard_enabled: true,
+            windows_layout_switch: true,
             approved_device_ids: Vec::new(),
             peers: Vec::new(),
         }

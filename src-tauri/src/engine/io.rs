@@ -139,6 +139,7 @@ impl Engine {
                     return_handle: handle,
                     last_reliable_sequence: None,
                     pressed_buttons: HashSet::new(),
+                    layout_switch: LayoutSwitchState::default(),
                 });
                 self.snapshot.controlled_by = Some(self.peer_id_for_connection(id));
                 self.set_peer_status(id, PeerStatus::ReceivingInput, None);
@@ -288,11 +289,16 @@ impl Engine {
                 receiving.pressed_buttons.insert(button);
             }
         }
-        if let Some(emulation) = self.emulation.as_ref() {
-            if let Err(error) = emulation.consume(
-                normalize_emulated_input(event).into(),
-                receiving_handle,
-            ) {
+        let events = translate_layout_input(
+            &mut receiving.layout_switch,
+            event,
+            self.settings.windows_layout_switch,
+        );
+        for event in events {
+            let result = self.emulation.as_ref().map(|emulation| {
+                emulation.consume(normalize_emulated_input(event).into(), receiving_handle)
+            });
+            if let Some(Err(error)) = result {
                 self.set_error(error);
             }
         }

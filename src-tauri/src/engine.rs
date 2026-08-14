@@ -86,6 +86,7 @@ pub(crate) enum EngineCommand {
         device_name: String,
         listen_port: u16,
         clipboard_enabled: bool,
+        windows_layout_switch: bool,
         reply: Sender<Result<(), String>>,
     },
     Release,
@@ -244,6 +245,7 @@ struct ReceivingState {
     return_handle: CaptureHandle,
     last_reliable_sequence: Option<u64>,
     pressed_buttons: HashSet<u32>,
+    layout_switch: LayoutSwitchState,
 }
 
 struct Engine {
@@ -272,6 +274,8 @@ struct Engine {
 include!("engine/lifecycle.rs");
 
 include!("engine/services.rs");
+
+include!("engine/layout.rs");
 
 include!("engine/io.rs");
 
