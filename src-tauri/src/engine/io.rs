@@ -435,6 +435,15 @@ impl Engine {
         transfer_id: TransferId,
         event: protocol::InputEvent,
     ) {
+        if matches!(event, protocol::InputEvent::Keyboard(_))
+            || matches!(
+                event,
+                protocol::InputEvent::Pointer(protocol::PointerEvent::Button { .. })
+            )
+        {
+            self.send_reliable_input(id, transfer_id, event);
+            return;
+        }
         let Some((session_id, udp_address)) = self
             .connection_key_for_peer(id)
             .and_then(|key| self.connections.get(&key))

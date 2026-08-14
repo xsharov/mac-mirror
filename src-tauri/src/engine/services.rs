@@ -129,19 +129,34 @@ enum EmulationRequest {
     Create(EmulationHandle, oneshot::Sender<Result<(), String>>),
     Consume(input_event::Event, EmulationHandle),
     Destroy(EmulationHandle, oneshot::Sender<()>),
-    Terminate(oneshot::Sender<()>),
 }
 
 struct EmulationService {
     request_tx: tokio_mpsc::UnboundedSender<EmulationRequest>,
+    terminate_tx: tokio_mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
 impl EmulationService {
     fn start(mut emulation: InputEmulation) -> Self {
         let (request_tx, mut request_rx) = tokio_mpsc::unbounded_channel();
+        let (terminate_tx, mut terminate_rx) =
+            tokio_mpsc::unbounded_channel::<oneshot::Sender<()>>();
         tokio::task::spawn_local(async move {
             let mut handles = HashSet::new();
-            while let Some(request) = request_rx.recv().await {
+            loop {
+                let request = tokio::select! {
+                    biased;
+                    reply = terminate_rx.recv() => {
+                        emulation.terminate().await;
+                        if let Some(reply) = reply { let _ = reply.send(()); }
+                        return;
+                    }
+                    request = request_rx.recv() => request,
+                };
+                let Some(request) = request else {
+                    emulation.terminate().await;
+                    return;
+                };
                 match request {
                     EmulationRequest::Create(handle, reply) => {
                         if handles.insert(handle) {
@@ -172,16 +187,13 @@ impl EmulationService {
                         emulation.destroy(handle).await;
                         let _ = reply.send(());
                     }
-                    EmulationRequest::Terminate(reply) => {
-                        emulation.terminate().await;
-                        let _ = reply.send(());
-                        return;
-                    }
                 }
             }
-            emulation.terminate().await;
         });
-        Self { request_tx }
+        Self {
+            request_tx,
+            terminate_tx,
+        }
     }
 
     async fn create(&self, handle: EmulationHandle) -> Result<(), String> {
@@ -213,11 +225,7 @@ impl EmulationService {
 
     async fn terminate(&self) {
         let (reply, result) = oneshot::channel();
-        if self
-            .request_tx
-            .send(EmulationRequest::Terminate(reply))
-            .is_ok()
-        {
+        if self.terminate_tx.send(reply).is_ok() {
             let _ = result.await;
         }
     }
