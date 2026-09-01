@@ -6,7 +6,7 @@ use std::{
 };
 use thiserror::Error;
 
-pub const CONFIG_DIRECTORY_NAME: &str = "lan-mouse-next";
+pub const CONFIG_DIRECTORY_NAME: &str = "mac-mirror";
 pub const CONFIG_FILE_NAME: &str = "config.json";
 
 #[derive(Debug, Clone)]

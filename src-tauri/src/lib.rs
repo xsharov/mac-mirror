@@ -1,3 +1,5 @@
+mod audio;
+mod audio_commands;
 mod clipboard;
 mod config;
 mod engine;
@@ -5,6 +7,7 @@ mod model;
 mod monitor;
 mod permissions;
 mod protocol;
+mod tray;
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -210,7 +213,13 @@ pub fn run() {
     let store = config::ConfigStore::at_default_location().expect("configuration path");
     let settings = store.load_or_create().expect("configuration");
     let engine = EngineHandle::start(store, settings).expect("input engine");
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec!["--minimized"]),
+    ));
+    let app = builder
         .manage(AppState { engine })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
@@ -226,9 +235,51 @@ pub fn run() {
             list_monitors,
             set_monitor_input,
             get_monitor_input,
-            toggle_monitor_input
+            toggle_monitor_input,
+            audio_commands::get_audio_role,
+            audio_commands::configure_sender,
+            audio_commands::start_sender,
+            audio_commands::stop_sender,
+            audio_commands::get_sender_snapshot,
+            audio_commands::start_receiver,
+            audio_commands::stop_receiver,
+            audio_commands::get_receiver_snapshot,
+            audio_commands::approve_audio_peer,
+            audio_commands::deny_audio_peer,
+            audio_commands::forget_audio_peer,
+            audio_commands::set_receiver_volume,
+            audio_commands::send_media_command
         ])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                app.set_dock_visibility(false);
+                app.manage(audio::SenderService::new());
+            }
+            #[cfg(windows)]
+            {
+                #[cfg(not(debug_assertions))]
+                {
+                    use tauri_plugin_autostart::ManagerExt;
+
+                    app.autolaunch()
+                        .enable()
+                        .map_err(|error| format!("could not enable Windows autostart: {error}"))?;
+                }
+                let data_directory = app
+                    .path()
+                    .app_local_data_dir()
+                    .map_err(|error| format!("could not locate app data directory: {error}"))?;
+                let service = audio::ReceiverService::new(
+                    data_directory.join("allowed-audio-peers.txt"),
+                    data_directory.join("audio-receiver-settings.txt"),
+                );
+                if let Err(error) = service.start_last() {
+                    service.set_start_error(error);
+                }
+                app.manage(service);
+            }
             #[cfg(target_os = "macos")]
             if let Ok(resources) = app.path().resource_dir() {
                 let m1ddc = resources.join("m1ddc");
@@ -236,10 +287,23 @@ pub fn run() {
                     monitor::configure_m1ddc_path(m1ddc);
                 }
             }
+            tray::install(app)?;
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
+                if std::env::args().any(|argument| argument == "--minimized") {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.show();
+                }
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .build(tauri::generate_context!())
         .expect("tauri application");
@@ -249,6 +313,7 @@ pub fn run() {
             if let Some(state) = app.try_state::<AppState>() {
                 let _ = state.engine.send(engine::EngineCommand::Shutdown);
             }
+            tray::stop_audio(app);
         }
     });
     let _ = engine_handle.shutdown_and_wait();

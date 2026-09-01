@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() {
-    lan_mouse_next::run();
+    mac_mirror::run();
 }

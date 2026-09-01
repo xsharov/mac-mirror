@@ -230,5 +230,5 @@ fn default_device_name() -> String {
         .filter_map(|key| std::env::var(key).ok())
         .map(|name| name.trim().to_owned())
         .find(|name| !name.is_empty())
-        .unwrap_or_else(|| "Lan Mouse".to_owned())
+        .unwrap_or_else(|| "Mac Mirror".to_owned())
 }

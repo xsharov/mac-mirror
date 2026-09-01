@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Lan Mouse Next",
-  "version": "0.1.2",
-  "identifier": "games.kefir.lanmouse.next",
+  "productName": "Mac Mirror",
+  "version": "0.1.0",
+  "identifier": "local.macmirror.app",
   "build": {
     "frontendDist": "../ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Lan Mouse Next",
+        "title": "Mac Mirror",
         "width": 1120,
         "height": 760,
         "minWidth": 820,
@@ -27,10 +27,10 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "Share a mouse, keyboard and clipboard over your LAN",
-    "longDescription": "A direct local-network software KVM with edge switching and monitor input control.",
+    "shortDescription": "Control a Mac and play its audio on Windows over your LAN",
+    "longDescription": "A direct local-network utility for mouse, keyboard, clipboard and Mac system audio sharing.",
     "macOS": {
-      "minimumSystemVersion": "12.0",
+      "minimumSystemVersion": "14.2",
       "infoPlist": "Info.plist"
     }
   }

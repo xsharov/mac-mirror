@@ -1,7 +1,7 @@
 {
-  "name": "lan-mouse-next",
+  "name": "mac-mirror",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
