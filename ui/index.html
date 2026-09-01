@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0d12">
-  <title>Lan Mouse</title>
+  <title>Mac Mirror</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="#overview" aria-label="Lan Mouse home">
+      <a class="brand" href="#overview" aria-label="Mac Mirror home">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24">
             <path d="M7.7 3.3A5.2 5.2 0 0 1 17 6.5v11a3.5 3.5 0 0 1-3.5 3.5h-3A3.5 3.5 0 0 1 7 17.5v-11c0-1.2.4-2.3 1.1-3.2Z"/>
@@ -19,8 +19,7 @@
           </svg>
         </span>
         <span>
-          <strong>Lan Mouse</strong>
-          <small>Next</small>
+          <strong>Mac Mirror</strong>
         </span>
       </a>
       <div class="topbar-actions">
@@ -133,6 +132,170 @@
         </div>
       </section>
 
+      <section class="section audio-section" id="audio" aria-labelledby="audioTitle">
+        <div class="section-heading audio-section-heading">
+          <div>
+            <span class="eyebrow">Audio bridge</span>
+            <h2 id="audioTitle">Audio</h2>
+            <p>Stream system sound from your Mac and control playback from Windows.</p>
+          </div>
+          <span class="audio-role-badge" id="audioRoleBadge">Detecting device</span>
+        </div>
+
+        <div class="audio-loading" id="audioLoading" role="status">Loading audio controls…</div>
+
+        <article class="audio-panel" id="audioSenderPanel" aria-labelledby="audioSenderTitle" hidden>
+          <div class="audio-panel-heading">
+            <span class="card-icon audio-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6m2.8-8.7a8 8 0 0 1 0 11.4"/></svg>
+            </span>
+            <div>
+              <h3 id="audioSenderTitle">Stream to Windows</h3>
+              <p>Send macOS system audio over your local network.</p>
+            </div>
+            <span class="mini-status audio-state" id="audioSenderStatus">Stopped</span>
+          </div>
+
+          <form id="audioSenderForm">
+            <div class="audio-form-grid">
+              <label class="field">
+                <span>Windows IPv4 address</span>
+                <input id="audioSenderHost" type="text" inputmode="decimal" autocomplete="off" placeholder="192.168.1.42" required>
+              </label>
+              <label class="field audio-port-field">
+                <span>UDP port</span>
+                <input id="audioSenderPort" type="number" inputmode="numeric" min="1" max="65535" required>
+              </label>
+            </div>
+            <div class="audio-actions">
+              <button class="button button-primary" id="audioSenderStart" type="submit">Start streaming</button>
+              <button class="button button-secondary" id="audioSenderStop" type="button">Stop</button>
+            </div>
+          </form>
+
+          <div class="audio-readout-grid">
+            <div class="audio-readout">
+              <span>Destination</span>
+              <strong id="audioSenderDestination">Not connected</strong>
+            </div>
+            <div class="audio-readout">
+              <span>Packets sent</span>
+              <strong id="audioSenderPackets">0</strong>
+            </div>
+          </div>
+          <p class="audio-error" id="audioSenderError" role="alert" hidden></p>
+        </article>
+
+        <article class="audio-panel audio-receiver-panel" id="audioReceiverPanel" aria-labelledby="audioReceiverTitle" hidden>
+          <div class="audio-panel-heading">
+            <span class="card-icon audio-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 8v8m4-11v14m4-9v4m4-7v10m4-6v2"/></svg>
+            </span>
+            <div>
+              <h3 id="audioReceiverTitle">Receive from macOS</h3>
+              <p>Play the remote stream and send media controls back.</p>
+            </div>
+            <span class="mini-status audio-state" id="audioReceiverStatus">Stopped</span>
+          </div>
+
+          <form id="audioReceiverForm">
+            <div class="audio-form-grid audio-receiver-form-grid">
+              <label class="field audio-port-field">
+                <span>UDP port</span>
+                <input id="audioReceiverPort" type="number" inputmode="numeric" min="1" max="65535" required>
+              </label>
+              <label class="field audio-buffer-field">
+                <span>Buffer</span>
+                <div class="audio-input-unit">
+                  <input id="audioReceiverBuffer" type="number" inputmode="numeric" min="20" max="500" step="5" required>
+                  <span>ms</span>
+                </div>
+              </label>
+            </div>
+            <div class="audio-actions">
+              <button class="button button-primary" id="audioReceiverStart" type="submit">Start receiver</button>
+              <button class="button button-secondary" id="audioReceiverStop" type="button">Stop</button>
+            </div>
+          </form>
+
+          <div class="audio-readout-grid">
+            <div class="audio-readout">
+              <span>Receiver</span>
+              <strong id="audioReceiverState">Stopped</strong>
+            </div>
+            <div class="audio-readout">
+              <span>Active Mac</span>
+              <strong id="audioActivePeer">Waiting for stream</strong>
+            </div>
+          </div>
+
+          <div class="audio-peer-request" id="audioPendingPeer" hidden>
+            <div>
+              <span>New Mac wants to stream</span>
+              <strong id="audioPendingPeerIp"></strong>
+            </div>
+            <div class="audio-actions audio-peer-actions">
+              <button class="button button-primary button-compact" id="audioApprovePeer" type="button">Allow</button>
+              <button class="button button-secondary button-compact" id="audioDenyPeer" type="button">Deny</button>
+            </div>
+          </div>
+
+          <div class="audio-control-grid">
+            <div class="audio-control-block">
+              <div class="audio-control-label">
+                <span>Output volume</span>
+                <output id="audioVolumeValue" for="audioVolume">100%</output>
+              </div>
+              <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100">
+            </div>
+            <div class="audio-control-block">
+              <span class="audio-control-title">Media controls</span>
+              <div class="audio-media-buttons">
+                <button class="button button-secondary button-compact" id="audioPrevious" type="button" aria-label="Previous track">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m12-13-9 6 9 6V6Z"/></svg>
+                  Previous
+                </button>
+                <button class="button button-primary button-compact" id="audioPlayPause" type="button" aria-label="Play or pause">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 10 7-10 7V5Z"/></svg>
+                  Play / pause
+                </button>
+                <button class="button button-secondary button-compact" id="audioNext" type="button" aria-label="Next track">
+                  Next
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l9 6-9 6V6Z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="audio-trusted">
+            <div>
+              <strong>Trusted Macs</strong>
+              <span>Previously approved senders.</span>
+            </div>
+            <div class="audio-trusted-list" id="audioTrustedPeers">
+              <span class="audio-empty">No trusted Macs yet</span>
+            </div>
+          </div>
+
+          <details class="audio-details">
+            <summary>Audio statistics</summary>
+            <dl class="audio-stats">
+              <div><dt>Received</dt><dd id="audioStatReceived">0</dd></div>
+              <div><dt>Buffered</dt><dd id="audioStatBuffered">0 ms</dd></div>
+              <div><dt>Lost</dt><dd id="audioStatLost">0</dd></div>
+              <div><dt>Underruns</dt><dd id="audioStatUnderruns">0</dd></div>
+              <div><dt>Late</dt><dd id="audioStatLate">0</dd></div>
+              <div><dt>Invalid</dt><dd id="audioStatInvalid">0</dd></div>
+              <div><dt>Ignored</dt><dd id="audioStatIgnored">0</dd></div>
+              <div><dt>Duplicates</dt><dd id="audioStatDuplicates">0</dd></div>
+              <div><dt>Dropped</dt><dd id="audioStatDropped">0</dd></div>
+              <div><dt>Resets</dt><dd id="audioStatResets">0</dd></div>
+            </dl>
+          </details>
+          <p class="audio-error" id="audioReceiverError" role="alert" hidden></p>
+        </article>
+      </section>
+
       <section class="section setup-section" aria-labelledby="setupTitle">
         <div class="section-heading">
           <div>
@@ -218,7 +381,7 @@
     </main>
 
     <footer>
-      <span>Lan Mouse</span>
+      <span>Mac Mirror</span>
       <span class="footer-separator"></span>
       <span id="lastUpdated">Waiting for service</span>
     </footer>
@@ -241,5 +404,6 @@
   </dialog>
 
   <script src="./app.js" defer></script>
+  <script src="./audio.js" defer></script>
 </body>
 </html>
