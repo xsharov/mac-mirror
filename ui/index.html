@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0d12">
+  <title>Lan Mouse</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#overview" aria-label="Lan Mouse home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M7.7 3.3A5.2 5.2 0 0 1 17 6.5v11a3.5 3.5 0 0 1-3.5 3.5h-3A3.5 3.5 0 0 1 7 17.5v-11c0-1.2.4-2.3 1.1-3.2Z"/>
+            <path d="M12 3v6M7.2 10h9.6"/>
+          </svg>
+        </span>
+        <span>
+          <strong>Lan Mouse</strong>
+          <small>Next</small>
+        </span>
+      </a>
+      <div class="topbar-actions">
+        <div class="status-pill is-loading" id="servicePill" role="status">
+          <span class="status-dot"></span>
+          <span id="servicePillText">Connecting</span>
+        </div>
+        <button class="button button-secondary button-compact" id="releaseCaptureButton" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4L8 9M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
+          Release input
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="overview" aria-labelledby="overviewTitle">
+        <div class="hero-copy">
+          <span class="eyebrow">Local input sharing</span>
+          <h1 id="overviewTitle">Move freely between your computers.</h1>
+          <p>One mouse, one keyboard, every screen on your network.</p>
+        </div>
+        <div class="network-card">
+          <div class="network-card-head">
+            <div>
+              <span class="label">This device</span>
+              <strong id="deviceNameDisplay">Loading…</strong>
+            </div>
+            <span class="mini-status" id="networkState">Starting</span>
+          </div>
+          <div class="address-block">
+            <span class="label">Reachable at</span>
+            <div class="address-list" id="localAddresses">
+              <span class="address-placeholder">Discovering local addresses…</span>
+            </div>
+          </div>
+          <div class="network-meta">
+            <span><b id="connectedCount">0</b> connected</span>
+            <span><b id="configuredCount">0</b> configured</span>
+            <span>Port <b id="listenPortDisplay">—</b></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="approval-panel" id="approvalPanel" aria-labelledby="approvalTitle" hidden>
+        <div class="section-heading compact-heading">
+          <div>
+            <span class="eyebrow warning-eyebrow">Action needed</span>
+            <h2 id="approvalTitle">Incoming connections</h2>
+          </div>
+          <span class="count-badge" id="approvalCount">0</span>
+        </div>
+        <div class="approval-list" id="approvalList"></div>
+      </section>
+
+      <section class="section" aria-labelledby="peersTitle">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">Screen layout</span>
+            <h2 id="peersTitle">Connected devices</h2>
+            <p>Choose the edge that moves your input to each device.</p>
+          </div>
+          <button class="button button-secondary button-compact mobile-add-button" id="mobileAddButton" type="button">Add device</button>
+        </div>
+
+        <div class="peer-layout">
+          <div class="peer-list" id="peerList" aria-live="polite">
+            <div class="empty-state peer-empty-state">
+              <div class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+              </div>
+              <h3>No devices yet</h3>
+              <p>Add another computer using its local IP address.</p>
+            </div>
+          </div>
+
+          <aside class="add-card" id="addCard" aria-labelledby="addPeerTitle">
+            <div class="card-heading">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg>
+              </span>
+              <div>
+                <h3 id="addPeerTitle">Add a device</h3>
+                <p>Connect directly over your local network.</p>
+              </div>
+            </div>
+            <form id="addPeerForm">
+              <label class="field">
+                <span>IP address and port</span>
+                <input id="peerAddress" name="address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.42:4242" required>
+              </label>
+              <label class="field">
+                <span>Device name <em>optional</em></span>
+                <input id="peerName" name="name" type="text" autocomplete="off" placeholder="Studio Mac">
+              </label>
+              <label class="field">
+                <span>Screen edge</span>
+                <select id="peerEdge" name="edge">
+                  <option value="right">Right</option>
+                  <option value="left">Left</option>
+                  <option value="top">Top</option>
+                  <option value="bottom">Bottom</option>
+                </select>
+              </label>
+              <button class="button button-primary button-full" type="submit">
+                <span>Add device</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </form>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section setup-section" aria-labelledby="setupTitle">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">Configuration</span>
+            <h2 id="setupTitle">Setup</h2>
+            <p>Network identity, screen inputs, and system access.</p>
+          </div>
+        </div>
+
+        <div class="setup-grid">
+          <article class="setup-card settings-card">
+            <div class="card-heading">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
+              </span>
+              <div>
+                <h3>General</h3>
+                <p>Changes restart the local service.</p>
+              </div>
+            </div>
+            <form id="settingsForm">
+              <div class="field-row">
+                <label class="field">
+                  <span>Device name</span>
+                  <input id="deviceNameInput" name="deviceName" type="text" autocomplete="off" required>
+                </label>
+                <label class="field field-port">
+                  <span>Port</span>
+                  <input id="listenPortInput" name="listenPort" type="number" inputmode="numeric" min="1" max="65535" required>
+                </label>
+              </div>
+              <label class="toggle-row" for="clipboardInput">
+                <span>
+                  <strong>Share clipboard</strong>
+                  <small>Copy text between active devices.</small>
+                </span>
+                <span class="switch"><input id="clipboardInput" name="clipboardEnabled" type="checkbox"><span></span></span>
+              </label>
+              <label class="toggle-row" for="windowsLayoutSwitchInput">
+                <span>
+                  <strong>Windows layout switching</strong>
+                  <small>Use Alt+Shift to switch the layout on macOS.</small>
+                </span>
+                <span class="switch"><input id="windowsLayoutSwitchInput" name="windowsLayoutSwitch" type="checkbox" checked><span></span></span>
+              </label>
+              <button class="button button-primary button-full" type="submit">Save and restart</button>
+            </form>
+          </article>
+
+          <article class="setup-card monitor-card">
+            <div class="card-heading with-action">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+              </span>
+              <div>
+                <h3>Monitor inputs</h3>
+                <p>Switch a display when input moves.</p>
+              </div>
+              <button class="icon-button" id="refreshMonitorsButton" type="button" aria-label="Refresh monitors" title="Refresh monitors">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+              </button>
+            </div>
+            <div class="monitor-list" id="monitorList">
+              <div class="subtle-empty">No compatible monitors detected.</div>
+            </div>
+          </article>
+
+          <article class="setup-card permission-card" id="permissionCard">
+            <div class="card-heading">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.2c0 4.5 3.2 8.6 7.5 9.8 4.3-1.2 7.5-5.3 7.5-9.8V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+              <div>
+                <h3>System access</h3>
+                <p id="permissionSummary">Checking input permissions…</p>
+              </div>
+            </div>
+            <div class="permission-list" id="permissionList"></div>
+            <button class="button button-secondary button-full" id="requestPermissionsButton" type="button">Open permission settings</button>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>Lan Mouse</span>
+      <span class="footer-separator"></span>
+      <span id="lastUpdated">Waiting for service</span>
+    </footer>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle">
+    <form method="dialog">
+      <span class="dialog-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16m-10 4v6m4-6v6M9 7l1-3h4l1 3m3 0-1 14H7L6 7"/></svg>
+      </span>
+      <h2 id="confirmTitle">Remove device?</h2>
+      <p id="confirmMessage">You can add it again at any time.</p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" value="cancel">Cancel</button>
+        <button class="button button-danger" id="confirmRemoveButton" value="confirm">Remove</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

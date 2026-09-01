@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/m1ddc": "m1ddc",
+      "resources/m1ddc.LICENSE": "m1ddc.LICENSE"
+    }
+  }
+}

@@ -1,6 +1,7 @@
-﻿# MemPalace local memory
-MEMPALACE.md
-.mempalace/
-mempalace.yaml
-entities.json
-
+/node_modules
+/target
+/target-*
+/dist
+/src-tauri/gen/schemas
+/.DS_Store
+*.log
