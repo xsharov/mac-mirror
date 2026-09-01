@@ -6,8 +6,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [lib]
-name = "mac_mirror"
-crate-type = ["lib", "cdylib", "staticlib"]
+name = "mac_mirror_app"
+crate-type = ["lib"]
 
 [[bin]]
 name = "mac-mirror"
