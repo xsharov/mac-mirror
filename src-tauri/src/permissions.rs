@@ -27,14 +27,14 @@ mod macos {
     use super::PermissionState;
 
     #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn AXIsProcessTrusted() -> c_uchar;
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> c_uchar;
         static kAXTrustedCheckOptionPrompt: *const c_void;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         static kCFAllocatorDefault: *const c_void;
         static kCFTypeDictionaryKeyCallBacks: *const c_void;
         static kCFTypeDictionaryValueCallBacks: *const c_void;
@@ -51,7 +51,7 @@ mod macos {
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn CGPreflightListenEventAccess() -> c_uchar;
         fn CGPreflightPostEventAccess() -> c_uchar;
         fn CGRequestListenEventAccess() -> c_uchar;
