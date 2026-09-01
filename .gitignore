@@ -1,6 +1,14 @@
-﻿# MemPalace local memory
+/node_modules
+/target
+/target-*
+/dist
+/artifacts
+/src-tauri/gen/schemas
+/.DS_Store
+*.log
+
+# Project-local tooling
 MEMPALACE.md
 .mempalace/
 mempalace.yaml
 entities.json
-

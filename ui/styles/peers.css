@@ -1,0 +1,200 @@
+.peer-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 326px;
+  gap: 22px;
+  align-items: start;
+}
+
+.peer-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.peer-card {
+  min-width: 0;
+  padding: 19px;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
+  transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+}
+
+.peer-card:hover {
+  border-color: rgba(255, 255, 255, 0.15);
+  transform: translateY(-1px);
+}
+
+.peer-card.is-active {
+  border-color: rgba(96, 224, 164, 0.28);
+  background: linear-gradient(145deg, rgba(40, 68, 57, 0.42), rgba(15, 21, 28, 0.92));
+}
+
+.peer-card.is-disabled {
+  opacity: 0.68;
+}
+
+.peer-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+.peer-identity > div:last-child {
+  min-width: 0;
+}
+
+.peer-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.peer-title-row h3 {
+  overflow: hidden;
+  margin-bottom: 0;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peer-address {
+  display: block;
+  overflow: hidden;
+  max-width: 190px;
+  color: var(--muted);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-state {
+  gap: 5px;
+  padding: 4px 7px;
+  color: var(--muted-strong);
+  background: rgba(255, 255, 255, 0.055);
+  font-size: 9px;
+  font-weight: 760;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.connection-state::before {
+  width: 5px;
+  height: 5px;
+  content: "";
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.state-connected,
+.state-sending-input,
+.state-receiving-input {
+  color: var(--success);
+  background: rgba(83, 215, 150, 0.09);
+}
+
+.state-connecting,
+.state-awaiting-approval {
+  color: var(--warning);
+  background: rgba(255, 197, 93, 0.09);
+}
+
+.state-error {
+  color: var(--danger);
+  background: rgba(255, 111, 124, 0.09);
+}
+
+.state-disabled,
+.state-disconnected {
+  color: var(--muted);
+}
+
+.peer-error {
+  margin: -7px 0 14px;
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.peer-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+
+.peer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.inline-field > span {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 740;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.peer-binding {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.peer-binding .monitor-binding-field {
+  grid-column: 1 / -1;
+}
+
+.icon-button {
+  display: grid;
+  flex: 0 0 auto;
+  width: 35px;
+  height: 35px;
+  padding: 0;
+  place-items: center;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.icon-button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.icon-button.is-danger:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: rgba(255, 111, 124, 0.25);
+  background: rgba(255, 111, 124, 0.07);
+}
+
+.icon-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mobile-add-button {
+  display: none;
+}
+

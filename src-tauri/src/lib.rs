@@ -1,0 +1,329 @@
+mod audio;
+mod audio_commands;
+mod clipboard;
+mod config;
+mod engine;
+mod model;
+mod monitor;
+mod permissions;
+mod protocol;
+mod tray;
+
+use std::net::{IpAddr, SocketAddr};
+
+use engine::{EngineHandle, EngineSnapshot};
+use model::{DeviceId, Edge, PeerConfig};
+use serde::Deserialize;
+use tauri::{Manager, RunEvent};
+
+struct AppState {
+    engine: EngineHandle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddPeerRequest {
+    address: String,
+    #[serde(default)]
+    name: String,
+    edge: Edge,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatePeerRequest {
+    id: DeviceId,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    edge: Option<Edge>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    monitor_id: Option<Option<String>>,
+    #[serde(default)]
+    local_source: Option<Option<u32>>,
+    #[serde(default)]
+    remote_source: Option<Option<u32>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsRequest {
+    device_name: String,
+    listen_port: u16,
+    clipboard_enabled: bool,
+    #[serde(default = "enabled_by_default")]
+    windows_layout_switch: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+#[tauri::command]
+fn get_snapshot(state: tauri::State<'_, AppState>) -> Result<EngineSnapshot, String> {
+    state.engine.request(engine::EngineCommand::GetSnapshot)
+}
+
+#[tauri::command]
+fn add_peer(
+    request: AddPeerRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<DeviceId, String> {
+    validate_address(&request.address)?;
+    let mut peer = PeerConfig::new(request.address.trim(), request.edge);
+    peer.name = request.name.trim().to_owned();
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::AddPeer(peer, reply))?
+}
+
+#[tauri::command]
+fn update_peer(
+    request: UpdatePeerRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let snapshot = state.engine.request(engine::EngineCommand::GetSnapshot)?;
+    let mut peer = snapshot
+        .settings
+        .peer(request.id)
+        .cloned()
+        .ok_or("peer not found")?;
+    if let Some(name) = request.name {
+        peer.name = name.trim().to_owned();
+    }
+    if let Some(address) = request.address {
+        validate_address(&address)?;
+        peer.address = address.trim().to_owned();
+    }
+    if let Some(edge) = request.edge {
+        peer.edge = edge;
+    }
+    if let Some(enabled) = request.enabled {
+        peer.enabled = enabled;
+    }
+    if let Some(monitor_id) = request.monitor_id {
+        peer.monitor_id = monitor_id.filter(|id| !id.trim().is_empty());
+    }
+    if let Some(source) = request.local_source {
+        peer.local_source = source;
+    }
+    if let Some(source) = request.remote_source {
+        peer.remote_source = source;
+    }
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::UpdatePeer(peer, reply))?
+}
+
+#[tauri::command]
+fn remove_peer(id: DeviceId, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::RemovePeer(id, reply))?
+}
+
+#[tauri::command]
+fn approve_connection(
+    device_id: DeviceId,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::Approve(device_id, reply))?
+}
+
+#[tauri::command]
+fn reject_connection(device_id: DeviceId, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::Reject(device_id, reply))?
+}
+
+#[tauri::command]
+fn update_settings(
+    request: SettingsRequest,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::UpdateSettings {
+            device_name: request.device_name,
+            listen_port: request.listen_port,
+            clipboard_enabled: request.clipboard_enabled,
+            windows_layout_switch: request.windows_layout_switch,
+            reply,
+        })??;
+    state.engine.shutdown_and_wait()?;
+    app.restart()
+}
+
+#[tauri::command]
+fn release_capture(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.engine.send(engine::EngineCommand::Release)
+}
+
+#[tauri::command]
+fn request_permissions() -> permissions::PermissionState {
+    permissions::request()
+}
+
+#[tauri::command]
+fn get_permissions() -> permissions::PermissionState {
+    permissions::state()
+}
+
+#[tauri::command]
+async fn list_monitors() -> Result<Vec<monitor::MonitorInfo>, String> {
+    tauri::async_runtime::spawn_blocking(monitor::list_monitors)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn set_monitor_input(monitor_id: String, source: u16) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || monitor::set_input(&monitor_id, source))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn get_monitor_input(monitor_id: String) -> Result<u16, String> {
+    tauri::async_runtime::spawn_blocking(move || monitor::get_input(&monitor_id))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn toggle_monitor_input(monitor_id: String, first: u16, second: u16) -> Result<u16, String> {
+    tauri::async_runtime::spawn_blocking(move || monitor::toggle_input(&monitor_id, first, second))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+pub fn run() {
+    let store = config::ConfigStore::at_default_location().expect("configuration path");
+    let settings = store.load_or_create().expect("configuration");
+    let engine = EngineHandle::start(store, settings).expect("input engine");
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec!["--minimized"]),
+    ));
+    let app = builder
+        .manage(AppState { engine })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            add_peer,
+            update_peer,
+            remove_peer,
+            approve_connection,
+            reject_connection,
+            update_settings,
+            release_capture,
+            request_permissions,
+            get_permissions,
+            list_monitors,
+            set_monitor_input,
+            get_monitor_input,
+            toggle_monitor_input,
+            audio_commands::get_audio_role,
+            audio_commands::configure_sender,
+            audio_commands::start_sender,
+            audio_commands::stop_sender,
+            audio_commands::get_sender_snapshot,
+            audio_commands::start_receiver,
+            audio_commands::stop_receiver,
+            audio_commands::get_receiver_snapshot,
+            audio_commands::approve_audio_peer,
+            audio_commands::deny_audio_peer,
+            audio_commands::forget_audio_peer,
+            audio_commands::set_receiver_volume,
+            audio_commands::send_media_command
+        ])
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                app.set_dock_visibility(false);
+                app.manage(audio::SenderService::new());
+            }
+            #[cfg(windows)]
+            {
+                #[cfg(not(debug_assertions))]
+                {
+                    use tauri_plugin_autostart::ManagerExt;
+
+                    app.autolaunch()
+                        .enable()
+                        .map_err(|error| format!("could not enable Windows autostart: {error}"))?;
+                }
+                let data_directory = app
+                    .path()
+                    .app_local_data_dir()
+                    .map_err(|error| format!("could not locate app data directory: {error}"))?;
+                let service = audio::ReceiverService::new(
+                    data_directory.join("allowed-audio-peers.txt"),
+                    data_directory.join("audio-receiver-settings.txt"),
+                );
+                if let Err(error) = service.start_last() {
+                    service.set_start_error(error);
+                }
+                app.manage(service);
+            }
+            #[cfg(target_os = "macos")]
+            if let Ok(resources) = app.path().resource_dir() {
+                let m1ddc = resources.join("m1ddc");
+                if m1ddc.is_file() {
+                    monitor::configure_m1ddc_path(m1ddc);
+                }
+            }
+            tray::install(app)?;
+            if let Some(window) = app.get_webview_window("main") {
+                if std::env::args().any(|argument| argument == "--minimized") {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.show();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("tauri application");
+    let engine_handle = app.state::<AppState>().engine.clone();
+    app.run(|app, event| {
+        if matches!(event, RunEvent::ExitRequested { .. }) {
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = state.engine.send(engine::EngineCommand::Shutdown);
+            }
+            tray::stop_audio(app);
+        }
+    });
+    let _ = engine_handle.shutdown_and_wait();
+}
+
+fn validate_address(address: &str) -> Result<(), String> {
+    let address = address.trim();
+    if address.parse::<IpAddr>().is_ok() || address.parse::<SocketAddr>().is_ok() {
+        Ok(())
+    } else {
+        Err("enter a numeric LAN IP address, optionally followed by :port".to_owned())
+    }
+}

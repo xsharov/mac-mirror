@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSAccessibilityUsageDescription</key>
+  <string>Mac Mirror needs Accessibility access to control mouse and keyboard input.</string>
+  <key>NSInputMonitoringUsageDescription</key>
+  <string>Mac Mirror needs Input Monitoring to capture mouse and keyboard input at a screen edge.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Mac Mirror captures this Mac's system audio so it can be played on your Windows computer.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Mac Mirror shares input, clipboard data, and system audio with your computers on the local network.</string>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>

@@ -1,0 +1,188 @@
+use audio_mirror_wire::MediaCommand;
+
+#[tauri::command]
+pub fn get_audio_role() -> &'static str {
+    #[cfg(target_os = "macos")]
+    return "sender";
+    #[cfg(windows)]
+    return "receiver";
+    #[cfg(not(any(target_os = "macos", windows)))]
+    "unsupported"
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn configure_sender(
+    service: tauri::State<'_, crate::audio::SenderService>,
+    host: String,
+    port: String,
+) {
+    service.configure(&host, &port);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn configure_sender(_host: String, _port: String) -> Result<(), String> {
+    Err("audio sending is available on macOS".to_owned())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn start_sender(
+    service: tauri::State<'_, crate::audio::SenderService>,
+    host: String,
+    port: u16,
+) -> Result<(), String> {
+    service.start(&host, port)
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn start_sender(_host: String, _port: u16) -> Result<(), String> {
+    Err("audio sending is available on macOS".to_owned())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn stop_sender(service: tauri::State<'_, crate::audio::SenderService>) -> Result<(), String> {
+    service.stop()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn stop_sender() -> Result<(), String> {
+    Err("audio sending is available on macOS".to_owned())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn get_sender_snapshot(
+    service: tauri::State<'_, crate::audio::SenderService>,
+) -> crate::audio::SenderSnapshot {
+    service.snapshot()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn get_sender_snapshot() -> Result<(), String> {
+    Err("audio sending is available on macOS".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn start_receiver(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+    port: u16,
+    buffer_milliseconds: u16,
+) -> Result<(), String> {
+    service.start(port, buffer_milliseconds)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn start_receiver(_port: u16, _buffer_milliseconds: u16) -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn stop_receiver(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+) -> Result<(), String> {
+    service.stop()
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn stop_receiver() -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn get_receiver_snapshot(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+) -> crate::audio::ReceiverSnapshot {
+    service.snapshot()
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn get_receiver_snapshot() -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn approve_audio_peer(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+    ip: String,
+) -> Result<(), String> {
+    service.approve(&ip)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn approve_audio_peer(_ip: String) -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn deny_audio_peer(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+    ip: String,
+) -> Result<(), String> {
+    service.deny(&ip)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn deny_audio_peer(_ip: String) -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn forget_audio_peer(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+    ip: String,
+) -> Result<(), String> {
+    service.forget(&ip)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn forget_audio_peer(_ip: String) -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn set_receiver_volume(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+    volume_percent: u32,
+) -> Result<(), String> {
+    service.set_volume(volume_percent)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn set_receiver_volume(_volume_percent: u32) -> Result<(), String> {
+    Err("audio receiving is available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn send_media_command(
+    service: tauri::State<'_, crate::audio::ReceiverService>,
+    command: MediaCommand,
+) -> Result<(), String> {
+    service.send_media_command(command)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn send_media_command(_command: MediaCommand) -> Result<(), String> {
+    Err("media controls are available on Windows".to_owned())
+}
