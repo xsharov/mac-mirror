@@ -5,3 +5,9 @@
 /src-tauri/gen/schemas
 /.DS_Store
 *.log
+
+# Project-local tooling
+MEMPALACE.md
+.mempalace/
+mempalace.yaml
+entities.json
