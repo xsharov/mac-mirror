@@ -12,7 +12,7 @@ mod tray;
 use std::net::{IpAddr, SocketAddr};
 
 use engine::{EngineHandle, EngineSnapshot};
-use model::{DeviceId, Edge, PeerConfig};
+use model::{ClipboardShortcuts, DeviceId, Edge, PeerConfig};
 use serde::Deserialize;
 use tauri::{Manager, RunEvent};
 
@@ -55,6 +55,8 @@ struct SettingsRequest {
     device_name: String,
     listen_port: u16,
     clipboard_enabled: bool,
+    #[serde(default)]
+    clipboard_shortcuts: ClipboardShortcuts,
     #[serde(default = "enabled_by_default")]
     windows_layout_switch: bool,
 }
@@ -155,6 +157,7 @@ fn update_settings(
             device_name: request.device_name,
             listen_port: request.listen_port,
             clipboard_enabled: request.clipboard_enabled,
+            clipboard_shortcuts: request.clipboard_shortcuts,
             windows_layout_switch: request.windows_layout_switch,
             reply,
         })??;

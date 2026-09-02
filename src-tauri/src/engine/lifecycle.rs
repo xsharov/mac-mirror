@@ -161,6 +161,7 @@ impl Engine {
                     device_name,
                     listen_port,
                     clipboard_enabled,
+                    clipboard_shortcuts,
                     windows_layout_switch,
                     reply,
                 } => {
@@ -169,6 +170,7 @@ impl Engine {
                             device_name,
                             listen_port,
                             clipboard_enabled,
+                            clipboard_shortcuts,
                             windows_layout_switch,
                         )
                         .await;

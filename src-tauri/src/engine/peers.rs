@@ -161,6 +161,7 @@ impl Engine {
         device_name: String,
         listen_port: u16,
         clipboard_enabled: bool,
+        clipboard_shortcuts: ClipboardShortcuts,
         windows_layout_switch: bool,
     ) -> Result<(), String> {
         if listen_port == 0 {
@@ -169,6 +170,7 @@ impl Engine {
         self.settings.device_name = device_name.trim().to_owned();
         self.settings.listen_port = listen_port;
         self.settings.clipboard_enabled = clipboard_enabled;
+        self.settings.clipboard_shortcuts = clipboard_shortcuts;
         self.settings.windows_layout_switch = windows_layout_switch;
         if let Some(clipboard) = &self.clipboard {
             let _ = clipboard.set_enabled(clipboard_enabled);
@@ -250,6 +252,9 @@ impl Engine {
 
     async fn destroy_receiving(&mut self, mut receiving: ReceivingState) {
         if let Some(emulation) = self.emulation.as_ref() {
+            for event in receiving.shortcut_state.release_all() {
+                let _ = emulation.consume(event.into(), receiving.return_handle);
+            }
             for button in receiving.pressed_buttons.drain() {
                 let _ = emulation
                     .consume(

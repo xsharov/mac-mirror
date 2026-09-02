@@ -158,6 +158,35 @@ select:focus {
   font-size: 10px;
 }
 
+.shortcut-settings {
+  margin: -3px 0 17px;
+  padding: 0 0 3px;
+  border-bottom: 1px solid var(--line);
+}
+
+.shortcut-settings-heading {
+  margin-bottom: 12px;
+}
+
+.shortcut-settings-heading strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12px;
+}
+
+.shortcut-settings-heading small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .switch {
   position: relative;
   display: inline-flex;

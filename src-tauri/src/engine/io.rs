@@ -140,6 +140,7 @@ impl Engine {
                     last_reliable_sequence: None,
                     pressed_buttons: HashSet::new(),
                     layout_switch: LayoutSwitchState::default(),
+                    shortcut_state: ClipboardShortcutState::default(),
                 });
                 self.snapshot.controlled_by = Some(self.peer_id_for_connection(id));
                 self.set_peer_status(id, PeerStatus::ReceivingInput, None);
@@ -289,11 +290,18 @@ impl Engine {
                 receiving.pressed_buttons.insert(button);
             }
         }
-        let events = translate_layout_input(
+        let layout_events = translate_layout_input(
             &mut receiving.layout_switch,
             event,
             self.settings.windows_layout_switch,
         );
+        let events = layout_events.into_iter().flat_map(|event| {
+            translate_clipboard_shortcut(
+                &mut receiving.shortcut_state,
+                event,
+                self.settings.clipboard_shortcuts,
+            )
+        }).collect::<Vec<_>>();
         for event in events {
             let result = self.emulation.as_ref().map(|emulation| {
                 emulation.consume(normalize_emulated_input(event).into(), receiving_handle)

@@ -4,6 +4,33 @@ use uuid::Uuid;
 
 pub const DEFAULT_LISTEN_PORT: u16 = 4242;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutModifier {
+    Control,
+    Meta,
+}
+
+impl Default for ShortcutModifier {
+    fn default() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::Meta
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::Control
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClipboardShortcuts {
+    pub copy: ShortcutModifier,
+    pub paste: ShortcutModifier,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DeviceId(Uuid);
@@ -174,6 +201,7 @@ pub struct AppSettings {
     pub device_name: String,
     pub listen_port: u16,
     pub clipboard_enabled: bool,
+    pub clipboard_shortcuts: ClipboardShortcuts,
     pub windows_layout_switch: bool,
     pub approved_device_ids: Vec<DeviceId>,
     pub peers: Vec<PeerConfig>,
@@ -213,6 +241,7 @@ impl Default for AppSettings {
             device_name: default_device_name(),
             listen_port: DEFAULT_LISTEN_PORT,
             clipboard_enabled: true,
+            clipboard_shortcuts: ClipboardShortcuts::default(),
             windows_layout_switch: true,
             approved_device_ids: Vec::new(),
             peers: Vec::new(),

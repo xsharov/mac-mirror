@@ -25,7 +25,10 @@ use tokio::{
 use crate::{
     clipboard::ClipboardService,
     config::ConfigStore,
-    model::{AppSettings, DeviceId, Edge, PeerConfig, PeerSnapshot, PeerStatus, PendingApproval},
+    model::{
+        AppSettings, ClipboardShortcuts, DeviceId, Edge, PeerConfig, PeerSnapshot, PeerStatus,
+        PendingApproval, ShortcutModifier,
+    },
     monitor,
     protocol::{self, InputDatagram, PROTOCOL_VERSION, SessionId, TransferId, WireMessage},
 };
@@ -86,6 +89,7 @@ pub(crate) enum EngineCommand {
         device_name: String,
         listen_port: u16,
         clipboard_enabled: bool,
+        clipboard_shortcuts: ClipboardShortcuts,
         windows_layout_switch: bool,
         reply: Sender<Result<(), String>>,
     },
@@ -246,6 +250,7 @@ struct ReceivingState {
     last_reliable_sequence: Option<u64>,
     pressed_buttons: HashSet<u32>,
     layout_switch: LayoutSwitchState,
+    shortcut_state: ClipboardShortcutState,
 }
 
 struct Engine {
@@ -276,6 +281,8 @@ include!("engine/lifecycle.rs");
 include!("engine/services.rs");
 
 include!("engine/layout.rs");
+
+include!("engine/shortcuts.rs");
 
 include!("engine/io.rs");
 

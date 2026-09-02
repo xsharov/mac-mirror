@@ -334,6 +334,28 @@
                 </span>
                 <span class="switch"><input id="clipboardInput" name="clipboardEnabled" type="checkbox"><span></span></span>
               </label>
+              <div class="shortcut-settings">
+                <div class="shortcut-settings-heading">
+                  <strong>Copy and paste shortcuts</strong>
+                  <small>Choose the same shortcuts on both devices for consistent controls.</small>
+                </div>
+                <div class="shortcut-grid">
+                  <label class="field">
+                    <span>Copy</span>
+                    <select id="copyShortcutInput" name="copyShortcut">
+                      <option value="control">Ctrl + C</option>
+                      <option value="meta">Command / Win + C</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Paste</span>
+                    <select id="pasteShortcutInput" name="pasteShortcut">
+                      <option value="control">Ctrl + V</option>
+                      <option value="meta">Command / Win + V</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
               <label class="toggle-row" for="windowsLayoutSwitchInput">
                 <span>
                   <strong>Windows layout switching</strong>

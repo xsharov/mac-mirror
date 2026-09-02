@@ -24,6 +24,8 @@
     deviceNameInput: byId("deviceNameInput"),
     listenPortInput: byId("listenPortInput"),
     clipboardInput: byId("clipboardInput"),
+    copyShortcutInput: byId("copyShortcutInput"),
+    pasteShortcutInput: byId("pasteShortcutInput"),
     windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
     monitorList: byId("monitorList"),
     refreshMonitorsButton: byId("refreshMonitorsButton"),
@@ -78,6 +80,8 @@
     const parsed = Number(input);
     return Number.isFinite(parsed) ? parsed : null;
   };
+  const defaultShortcutModifier = /mac/i.test(navigator.platform || navigator.userAgent) ? "meta" : "control";
+  const shortcutModifier = (input) => input === "meta" ? "meta" : input === "control" ? "control" : defaultShortcutModifier;
   const slug = (input) => text(input).replace(/([a-z])([A-Z])/g, "$1-$2").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
   const humanize = (input) => text(input, "Disconnected").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
@@ -121,6 +125,7 @@
   function normalizeSnapshot(raw) {
     const snapshot = raw || {};
     const settings = value(snapshot, "settings", "config") || snapshot;
+    const clipboardShortcuts = value(settings, "clipboardShortcuts", "clipboard_shortcuts") || {};
     const rawAddresses = value(snapshot, "localAddresses", "local_addresses", "addresses");
     const addresses = asArray(rawAddresses).map((address) => typeof address === "string" ? address : text(value(address, "address", "ip"))).filter(Boolean);
     return {
@@ -128,6 +133,10 @@
         deviceName: text(value(settings, "deviceName", "device_name", "name"), "This computer"),
         listenPort: numeric(value(settings, "listenPort", "listen_port", "port")) || 4242,
         clipboardEnabled: value(settings, "clipboardEnabled", "clipboard_enabled") !== false,
+        clipboardShortcuts: {
+          copy: shortcutModifier(value(clipboardShortcuts, "copy")),
+          paste: shortcutModifier(value(clipboardShortcuts, "paste"))
+        },
         windowsLayoutSwitch: value(settings, "windowsLayoutSwitch", "windows_layout_switch") !== false
       },
       peers: asArray(value(snapshot, "peers") || value(settings, "peers")).map(normalizePeer),
@@ -291,6 +300,8 @@
     elements.deviceNameInput.value = settings.deviceName;
     elements.listenPortInput.value = settings.listenPort;
     elements.clipboardInput.checked = settings.clipboardEnabled;
+    elements.copyShortcutInput.value = settings.clipboardShortcuts.copy;
+    elements.pasteShortcutInput.value = settings.clipboardShortcuts.paste;
     elements.windowsLayoutSwitchInput.checked = settings.windowsLayoutSwitch;
   }
 
@@ -409,6 +420,10 @@
       deviceName: elements.deviceNameInput.value.trim(),
       listenPort: Number(elements.listenPortInput.value),
       clipboardEnabled: elements.clipboardInput.checked,
+      clipboardShortcuts: {
+        copy: elements.copyShortcutInput.value,
+        paste: elements.pasteShortcutInput.value
+      },
       windowsLayoutSwitch: elements.windowsLayoutSwitchInput.checked
     };
     try {
