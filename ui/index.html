@@ -67,20 +67,35 @@
         </section>
 
         <div class="devices-grid">
-          <section class="panel device-panel" aria-labelledby="peersTitle">
-            <div class="panel-heading">
-              <div><span class="eyebrow">Input routing</span><h1 id="peersTitle">Devices</h1></div>
-              <p>Pick the screen edge used to cross over.</p>
-              <button class="button button-secondary button-compact mobile-add-button" id="mobileAddButton" type="button">Add</button>
-            </div>
-            <div class="peer-list" id="peerList" aria-live="polite">
-              <div class="empty-state peer-empty-state">
-                <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></div>
-                <h3>No devices yet</h3>
-                <p>Add another computer by its local IP.</p>
+          <div class="devices-primary">
+            <section class="panel device-panel" aria-labelledby="peersTitle">
+              <div class="panel-heading">
+                <div><span class="eyebrow">Input routing</span><h1 id="peersTitle">Devices</h1></div>
+                <p>Pick the screen edge used to cross over.</p>
+                <button class="button button-secondary button-compact mobile-add-button" id="mobileAddButton" type="button">Add</button>
               </div>
-            </div>
-          </section>
+              <div class="peer-list" id="peerList" aria-live="polite">
+                <div class="empty-state peer-empty-state">
+                  <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></div>
+                  <h3>No devices yet</h3>
+                  <p>Add another computer by its local IP.</p>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel transfer-section" id="transfers" aria-labelledby="transfersTitle">
+              <div class="panel-heading transfer-heading">
+                <div><span class="eyebrow">Files</span><h2 id="transfersTitle">Transfers</h2></div>
+                <span class="transfer-summary" id="transferSummary">No active transfers</span>
+              </div>
+              <div class="transfer-list" id="transferList" aria-live="polite">
+                <div class="empty-state transfer-empty-state">
+                  <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9Z"/><path d="M8 13h8m-3-3 3 3-3 3"/></svg></div>
+                  <h3>Nothing moving</h3><p>Recent transfers appear here.</p>
+                </div>
+              </div>
+            </section>
+          </div>
 
           <aside class="devices-rail">
             <section class="panel add-card" id="addCard" aria-labelledby="addPeerTitle">
@@ -96,17 +111,23 @@
               </form>
             </section>
 
-            <section class="panel transfer-section" id="transfers" aria-labelledby="transfersTitle">
-              <div class="panel-heading transfer-heading">
-                <div><span class="eyebrow">Files</span><h2 id="transfersTitle">Transfers</h2></div>
-                <span class="transfer-summary" id="transferSummary">No active transfers</span>
+            <section class="panel quick-audio" id="audioQuickPanel" aria-labelledby="audioQuickTitle" hidden>
+              <div class="quick-audio-heading">
+                <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8v8m4-11v14m4-9v4m4-7v10m4-6v2"/></svg></span>
+                <div><span class="eyebrow">Audio</span><h2 id="audioQuickTitle">Receiver</h2></div>
+                <span class="mini-status audio-state" id="audioReceiverStatus">Stopped</span>
               </div>
-              <div class="transfer-list" id="transferList" aria-live="polite">
-                <div class="empty-state transfer-empty-state">
-                  <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9Z"/><path d="M8 13h8m-3-3 3 3-3 3"/></svg></div>
-                  <h3>Nothing moving</h3><p>Recent transfers appear here.</p>
-                </div>
+              <div class="quick-audio-source"><span>Source</span><strong id="audioActivePeer">Waiting for stream</strong></div>
+              <div class="quick-audio-volume">
+                <div class="audio-control-label"><span>Output volume</span><output id="audioVolumeValue" for="audioVolume">100%</output></div>
+                <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100">
               </div>
+              <div class="quick-audio-actions">
+                <button class="button button-primary button-compact" id="audioReceiverStart" type="submit" form="audioReceiverForm">Start</button>
+                <button class="button button-secondary button-compact" id="audioReceiverStop" type="button">Stop</button>
+                <button class="button button-ghost button-compact" type="button" data-view-open="audio">Port &amp; buffer</button>
+              </div>
+              <p class="audio-error" id="audioReceiverError" role="alert" hidden></p>
             </section>
           </aside>
         </div>
@@ -142,29 +163,20 @@
         <article class="audio-panel audio-receiver-panel" id="audioReceiverPanel" aria-labelledby="audioReceiverTitle" hidden>
           <div class="audio-panel-heading">
             <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8v8m4-11v14m4-9v4m4-7v10m4-6v2"/></svg></span>
-            <div><h2 id="audioReceiverTitle">Receive from macOS</h2><p>Play the remote stream and control media.</p></div>
-            <span class="mini-status audio-state" id="audioReceiverStatus">Stopped</span>
+            <div><h2 id="audioReceiverTitle">Receiver configuration</h2><p>Connection details, trusted Macs, and media controls.</p></div>
           </div>
           <form id="audioReceiverForm">
             <div class="audio-form-grid audio-receiver-form-grid">
               <label class="field audio-port-field"><span>UDP port</span><input id="audioReceiverPort" type="number" inputmode="numeric" min="1" max="65535" required></label>
               <label class="field audio-buffer-field"><span>Buffer</span><div class="audio-input-unit"><input id="audioReceiverBuffer" type="number" inputmode="numeric" min="20" max="500" step="5" required><span>ms</span></div></label>
             </div>
-            <div class="audio-actions"><button class="button button-primary" id="audioReceiverStart" type="submit">Start receiver</button><button class="button button-secondary" id="audioReceiverStop" type="button">Stop</button></div>
+            <span class="audio-form-note">Next start · <strong id="audioReceiverState">Stopped</strong></span>
           </form>
-          <div class="audio-readout-grid">
-            <div class="audio-readout"><span>Receiver</span><strong id="audioReceiverState">Stopped</strong></div>
-            <div class="audio-readout"><span>Active Mac</span><strong id="audioActivePeer">Waiting for stream</strong></div>
-          </div>
           <div class="audio-peer-request" id="audioPendingPeer" hidden>
             <div><span>New Mac wants to stream</span><strong id="audioPendingPeerIp"></strong></div>
             <div class="audio-actions audio-peer-actions"><button class="button button-primary button-compact" id="audioApprovePeer" type="button">Allow</button><button class="button button-secondary button-compact" id="audioDenyPeer" type="button">Deny</button></div>
           </div>
-          <div class="audio-control-grid">
-            <div class="audio-control-block">
-              <div class="audio-control-label"><span>Output volume</span><output id="audioVolumeValue" for="audioVolume">100%</output></div>
-              <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100">
-            </div>
+          <div class="audio-control-grid is-media-only">
             <div class="audio-control-block">
               <span class="audio-control-title">Media controls</span>
               <div class="audio-media-buttons">
@@ -184,7 +196,6 @@
               <div><dt>Received</dt><dd id="audioStatReceived">0</dd></div><div><dt>Buffered</dt><dd id="audioStatBuffered">0 ms</dd></div><div><dt>Lost</dt><dd id="audioStatLost">0</dd></div><div><dt>Underruns</dt><dd id="audioStatUnderruns">0</dd></div><div><dt>Late</dt><dd id="audioStatLate">0</dd></div><div><dt>Invalid</dt><dd id="audioStatInvalid">0</dd></div><div><dt>Ignored</dt><dd id="audioStatIgnored">0</dd></div><div><dt>Duplicates</dt><dd id="audioStatDuplicates">0</dd></div><div><dt>Dropped</dt><dd id="audioStatDropped">0</dd></div><div><dt>Resets</dt><dd id="audioStatResets">0</dd></div>
             </dl>
           </details>
-          <p class="audio-error" id="audioReceiverError" role="alert" hidden></p>
         </article>
       </section>
 
@@ -222,6 +233,9 @@
               <div><h2>Monitor inputs</h2><p>Switch a display when input moves.</p></div>
               <button class="icon-button" id="refreshMonitorsButton" type="button" aria-label="Refresh monitors" title="Refresh monitors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
             </div>
+            <div class="support-note"><strong>Experimental</strong><span>Works only when the external display supports DDC/CI, DDC/CI is enabled in its menu, and the cable, dock, or adapter forwards DDC commands. Built-in Mac displays, AirPlay, TVs, and many docks are unsupported.</span></div>
+            <div class="monitor-bindings" id="monitorBindings"><div class="subtle-empty">Add a device to configure monitor switching.</div></div>
+            <div class="monitor-section-label">Detected displays</div>
             <div class="monitor-list" id="monitorList"><div class="subtle-empty">No compatible monitors detected.</div></div>
           </article>
 
@@ -251,6 +265,7 @@
 
   <script src="./shell.js" defer></script>
   <script src="./transfers.js" defer></script>
+  <script src="./monitor-settings.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./audio.js" defer></script>
 </body>

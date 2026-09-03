@@ -25,17 +25,34 @@
   }
 
   function addressRank(address) {
-    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)) return 0;
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return 1;
-    if (address.includes(":")) return 2;
-    return 3;
+    if (/^192\.168\./.test(address)) return 0;
+    if (/^10\./.test(address)) return 1;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(address)) return 2;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return 3;
+    if (address.includes(":")) return 4;
+    return 5;
   }
 
   function preferredAddresses(addresses) {
+    const limit = 2;
     const unique = [...new Set(addresses.map(String))];
     const usable = unique.filter((address) => !/^(127\.|169\.254\.|::1$|fe80:)/i.test(address));
     const pool = usable.length ? usable : unique;
-    return pool.sort((left, right) => addressRank(left) - addressRank(right) || left.localeCompare(right, undefined, { numeric: true })).slice(0, 3);
+    const sorted = pool.sort((left, right) => addressRank(left) - addressRank(right) || left.localeCompare(right, undefined, { numeric: true }));
+    const selected = [];
+    const ranks = new Set();
+    for (const address of sorted) {
+      const rank = addressRank(address);
+      if (ranks.has(rank)) continue;
+      selected.push(address);
+      ranks.add(rank);
+      if (selected.length === limit) return selected;
+    }
+    for (const address of sorted) {
+      if (!selected.includes(address)) selected.push(address);
+      if (selected.length === limit) break;
+    }
+    return selected;
   }
 
   for (const tab of tabs) {
@@ -47,6 +64,10 @@
       event.preventDefault();
       selectView(tabs[(next + tabs.length) % tabs.length].dataset.view, true);
     });
+  }
+
+  for (const opener of document.querySelectorAll("[data-view-open]")) {
+    opener.addEventListener("click", () => selectView(opener.dataset.viewOpen));
   }
 
   home?.addEventListener("click", () => selectView(home.dataset.viewHome));

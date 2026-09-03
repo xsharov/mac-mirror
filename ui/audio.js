@@ -16,6 +16,7 @@
     senderDestination: byId("audioSenderDestination"),
     senderPackets: byId("audioSenderPackets"),
     senderError: byId("audioSenderError"),
+    quickPanel: byId("audioQuickPanel"),
     receiverPanel: byId("audioReceiverPanel"),
     receiverForm: byId("audioReceiverForm"),
     receiverPort: byId("audioReceiverPort"),
@@ -373,6 +374,7 @@
       elements.loading.hidden = true;
       elements.senderPanel.hidden = role !== "sender";
       elements.receiverPanel.hidden = role !== "receiver";
+      elements.quickPanel.toggleAttribute("hidden", role !== "receiver");
       elements.roleBadge.textContent = role === "sender" ? "macOS · Sender" : "Windows · Receiver";
       if (role === "sender") {
         await call("configure_sender", {

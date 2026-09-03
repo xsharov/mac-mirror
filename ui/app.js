@@ -29,6 +29,7 @@
     copyShortcutInput: byId("copyShortcutInput"),
     pasteShortcutInput: byId("pasteShortcutInput"),
     windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
+    monitorBindings: byId("monitorBindings"),
     monitorList: byId("monitorList"),
     refreshMonitorsButton: byId("refreshMonitorsButton"),
     permissionCard: byId("permissionCard"),
@@ -262,16 +263,8 @@
     return ["left", "right", "top", "bottom"].map((edge) => `<option value="${edge}"${selected === edge ? " selected" : ""}>${humanize(edge)}</option>`).join("");
   }
 
-  function monitorOptions(selected) {
-    const options = ['<option value="">Do not switch a monitor</option>'];
-    for (const monitor of state.monitors) {
-      options.push(`<option value="${escapeHtml(monitor.id)}"${monitor.id === selected ? " selected" : ""}${monitor.supported ? "" : " disabled"}>${escapeHtml(monitor.name)}${monitor.supported ? "" : " · unavailable"}</option>`);
-    }
-    return options.join("");
-  }
-
   function renderPeers(peers, snapshot) {
-    const signature = JSON.stringify([peers, state.monitors, snapshot.activePeer, snapshot.controlledBy]);
+    const signature = JSON.stringify([peers, snapshot.activePeer, snapshot.controlledBy]);
     if (signature === state.peerSignature) return;
     if (elements.peerList.contains(document.activeElement)) return;
     state.peerSignature = signature;
@@ -283,33 +276,20 @@
       const active = peer.id === snapshot.activePeer || peer.id === snapshot.controlledBy || ["sendingInput", "receivingInput", "sending_input", "receiving_input"].includes(peer.status);
       const stateClass = `state-${slug(peer.status)}`;
       const latency = peer.latencyMs === null ? "" : ` · ${peer.latencyMs} ms`;
-      const bindings = state.monitors.length ? `
-        <div class="peer-binding" data-binding-id="${escapeHtml(peer.id)}">
-          <label class="inline-field monitor-binding-field"><span>Switch monitor</span><select data-peer-field="monitorId">${monitorOptions(text(peer.monitorId))}</select></label>
-          <label class="inline-field"><span>Local input source</span><input type="number" min="0" max="65535" placeholder="e.g. 15" value="${peer.localSource ?? ""}" data-peer-field="localSource"></label>
-          <label class="inline-field"><span>Remote input source</span><input type="number" min="0" max="65535" placeholder="e.g. 17" value="${peer.remoteSource ?? ""}" data-peer-field="remoteSource"></label>
-        </div>` : "";
       return `
         <article class="peer-card${active ? " is-active" : ""}${peer.enabled ? "" : " is-disabled"}" data-peer-id="${escapeHtml(peer.id)}">
-          <div class="peer-card-header">
-            <div class="peer-identity">
-              <span class="device-icon">${icons.computer}</span>
-              <div>
-                <div class="peer-title-row"><h3>${escapeHtml(peer.name || peer.address || "Unnamed device")}</h3></div>
-                <span class="peer-address">${escapeHtml(peer.address)}${escapeHtml(latency)}</span>
-              </div>
+          <div class="peer-identity">
+            <span class="device-icon">${icons.computer}</span>
+            <div>
+              <div class="peer-title-row"><h3>${escapeHtml(peer.name || peer.address || "Unnamed device")}</h3></div>
+              <span class="peer-address">${escapeHtml(peer.address)}${escapeHtml(latency)}</span>
             </div>
-            <span class="connection-state ${stateClass}">${escapeHtml(humanize(peer.status))}</span>
           </div>
+          <span class="connection-state ${stateClass}">${escapeHtml(humanize(peer.status))}</span>
+          <label class="inline-field peer-edge-field"><span>Edge</span><select data-peer-field="edge">${edgeOptions(peer.edge)}</select></label>
+          <label class="switch is-compact" title="Enable device"><input type="checkbox" data-peer-field="enabled"${peer.enabled ? " checked" : ""} aria-label="Enable ${escapeHtml(peer.name || peer.address)}"><span></span></label>
+          <button class="icon-button is-danger" type="button" data-peer-action="remove" aria-label="Remove ${escapeHtml(peer.name || peer.address)}" title="Remove device">${icons.trash}</button>
           ${peer.error ? `<div class="peer-error">${escapeHtml(peer.error)}</div>` : ""}
-          <div class="peer-controls">
-            <label class="inline-field"><span>Screen edge</span><select data-peer-field="edge">${edgeOptions(peer.edge)}</select></label>
-            <div class="peer-actions">
-              <label class="switch is-compact" title="Enable device"><input type="checkbox" data-peer-field="enabled"${peer.enabled ? " checked" : ""} aria-label="Enable ${escapeHtml(peer.name || peer.address)}"><span></span></label>
-              <button class="icon-button is-danger" type="button" data-peer-action="remove" aria-label="Remove ${escapeHtml(peer.name || peer.address)}" title="Remove device">${icons.trash}</button>
-            </div>
-            ${bindings}
-          </div>
         </article>`;
     }).join("");
   }
@@ -363,6 +343,7 @@
     renderOverview(snapshot);
     renderApprovals(snapshot.approvals);
     renderPeers(snapshot.peers, snapshot);
+    window.MacMirrorMonitorSettings.render(snapshot.peers, state.monitors, elements.monitorBindings, updatePeer, escapeHtml);
     window.MacMirrorTransfers.render(snapshot.transfers, {
       state,
       elements,
@@ -401,9 +382,8 @@
     await action(button, async () => {
       state.monitors = asArray(await call("list_monitors")).map(normalizeMonitor);
       state.monitorError = "";
-      state.peerSignature = "";
       renderMonitors();
-      if (state.snapshot) renderPeers(state.snapshot.peers, state.snapshot);
+      if (state.snapshot) window.MacMirrorMonitorSettings.render(state.snapshot.peers, state.monitors, elements.monitorBindings, updatePeer, escapeHtml);
     });
   }
 
@@ -492,12 +472,6 @@
     let patch;
     if (field.dataset.peerField === "edge") patch = { edge: field.value };
     if (field.dataset.peerField === "enabled") patch = { enabled: field.checked };
-    if (["monitorId", "localSource", "remoteSource"].includes(field.dataset.peerField)) {
-      const monitorId = card.querySelector('[data-peer-field="monitorId"]')?.value || "";
-      const localSource = numeric(card.querySelector('[data-peer-field="localSource"]')?.value);
-      const remoteSource = numeric(card.querySelector('[data-peer-field="remoteSource"]')?.value);
-      patch = { monitorId, localSource, remoteSource };
-    }
     if (!patch) return;
     field.disabled = true;
     try {

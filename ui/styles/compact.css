@@ -629,7 +629,14 @@ dl {
 .devices-grid {
   display: grid;
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr) 294px;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 10px;
+}
+
+.devices-primary {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -640,11 +647,17 @@ dl {
   padding: 12px;
 }
 
-.device-panel,
 .transfer-section {
   display: grid;
   min-height: 0;
   grid-template-rows: auto minmax(0, 1fr);
+}
+
+.device-panel {
+  display: grid;
+  min-height: 0;
+  max-height: 220px;
+  grid-template-rows: auto auto;
 }
 
 .panel-heading,
@@ -699,18 +712,23 @@ dl {
 .peer-list {
   display: grid;
   min-height: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  max-height: 164px;
+  grid-template-columns: 1fr;
+  gap: 5px;
   align-content: start;
   padding-right: 2px;
   overflow-y: auto;
 }
 
 .peer-card {
+  display: grid;
   min-width: 0;
-  padding: 10px;
+  grid-template-columns: minmax(120px, 1fr) auto auto auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.018);
   transition: border-color 140ms ease, background 140ms ease;
 }
@@ -729,14 +747,6 @@ dl {
   opacity: 0.62;
 }
 
-.peer-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 9px;
-}
-
 .peer-identity {
   display: flex;
   min-width: 0;
@@ -753,7 +763,7 @@ dl {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-bottom: 3px;
+  margin-bottom: 1px;
 }
 
 .peer-title-row h3 {
@@ -767,7 +777,6 @@ dl {
 .peer-address {
   display: block;
   overflow: hidden;
-  max-width: 165px;
   color: var(--muted);
   font-family: "SFMono-Regular", Consolas, monospace;
   font-size: 8px;
@@ -818,19 +827,13 @@ dl {
 }
 
 .peer-error {
-  margin: -3px 0 8px;
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 111, 124, 0.12);
   color: var(--danger);
   font-size: 8px;
   line-height: 1.35;
-}
-
-.peer-controls {
-  display: grid;
-  grid-template-columns: minmax(100px, 1fr) auto;
-  gap: 7px;
-  align-items: end;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
 }
 
 .inline-field {
@@ -846,16 +849,10 @@ dl {
   font-weight: 720;
 }
 
-.peer-binding {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1.5fr) 82px 82px;
-  gap: 6px;
-  padding-top: 2px;
-}
-
-.peer-binding .monitor-binding-field {
-  grid-column: auto;
+.peer-edge-field {
+  grid-template-columns: auto 88px;
+  gap: 5px;
+  align-items: center;
 }
 
 .icon-button {
@@ -892,8 +889,73 @@ dl {
 .devices-rail {
   display: grid;
   min-height: 0;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
   gap: 10px;
+  align-content: start;
+}
+
+.quick-audio {
+  padding: 11px 12px;
+}
+
+.quick-audio-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 9px;
+}
+
+.quick-audio-heading h2 {
+  margin: 1px 0 0;
+  font-size: 13px;
+  letter-spacing: -0.02em;
+}
+
+.quick-audio-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  align-items: baseline;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(4, 8, 12, 0.25);
+}
+
+.quick-audio-source span {
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.quick-audio-source strong {
+  overflow: hidden;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 9px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-audio-volume {
+  padding: 10px 1px 7px;
+}
+
+.quick-audio-actions {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 5px;
+}
+
+.quick-audio-actions .button-ghost {
+  justify-content: flex-end;
+  padding-right: 2px;
+  color: var(--muted-strong);
+  background: transparent;
+}
+
+.quick-audio-actions .button-ghost:hover:not(:disabled) {
+  color: var(--text);
 }
 
 .card-heading {
@@ -1196,6 +1258,21 @@ select:focus {
   grid-template-columns: 110px 125px;
 }
 
+.audio-form-note {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.audio-form-note strong {
+  color: var(--text);
+  font-size: 9px;
+}
+
 .audio-input-unit {
   position: relative;
 }
@@ -1283,6 +1360,10 @@ select:focus {
   grid-template-columns: minmax(190px, 0.7fr) minmax(0, 1.3fr);
   gap: 8px;
   margin-top: 8px;
+}
+
+.audio-control-grid.is-media-only {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .audio-control-label {
@@ -1583,9 +1664,95 @@ select:focus {
 }
 
 .monitor-list,
-.permission-list {
+.permission-list,
+.monitor-bindings {
   display: grid;
   gap: 6px;
+}
+
+.support-note {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 9px;
+  padding: 8px;
+  color: color-mix(in srgb, var(--warning) 82%, var(--text));
+  border: 1px solid rgba(255, 197, 93, 0.17);
+  border-radius: 8px;
+  background: rgba(255, 197, 93, 0.055);
+  font-size: 8px;
+  line-height: 1.4;
+}
+
+.support-note strong {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.support-note span {
+  color: var(--muted-strong);
+}
+
+.monitor-bindings {
+  margin-bottom: 9px;
+}
+
+.monitor-binding-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 52px;
+  gap: 5px;
+  align-items: end;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(4, 8, 12, 0.25);
+}
+
+.monitor-binding-peer {
+  display: flex;
+  min-width: 0;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.monitor-binding-peer strong,
+.monitor-binding-peer small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitor-binding-peer strong {
+  font-size: 9px;
+}
+
+.monitor-binding-peer small {
+  color: var(--muted);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 7px;
+}
+
+.monitor-binding-display {
+  grid-column: 1;
+}
+
+.monitor-binding-row input,
+.monitor-binding-row select {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 6px;
+  font-size: 8px;
+}
+
+.monitor-section-label {
+  margin: 2px 0 6px;
+  color: var(--muted);
+  font-size: 7px;
+  font-weight: 760;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
 }
 
 .monitor-item {
@@ -1898,6 +2065,7 @@ footer {
   }
 
   .devices-grid,
+  .devices-primary,
   .devices-rail,
   .audio-view,
   .settings-view,
