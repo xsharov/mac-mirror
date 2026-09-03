@@ -17,6 +17,8 @@
     approvalCount: byId("approvalCount"),
     approvalList: byId("approvalList"),
     peerList: byId("peerList"),
+    transferList: byId("transferList"),
+    transferSummary: byId("transferSummary"),
     addCard: byId("addCard"),
     mobileAddButton: byId("mobileAddButton"),
     addPeerForm: byId("addPeerForm"),
@@ -48,6 +50,7 @@
     settingsDirty: false,
     settingsSignature: "",
     peerSignature: "",
+    transferSignature: "",
     pendingRemove: null,
     monitorError: "",
     lastPollError: ""
@@ -122,12 +125,29 @@
     };
   }
 
+  function normalizeTransfer(transfer) {
+    return {
+      id: text(value(transfer, "id", "transferId", "transfer_id")),
+      direction: slug(value(transfer, "direction") || "receive"),
+      trigger: slug(value(transfer, "trigger", "intent") || "clipboard"),
+      status: slug(value(transfer, "status", "state") || "preparing"),
+      peerName: text(value(transfer, "peerName", "peer_name"), "Other device"),
+      displayName: text(value(transfer, "displayName", "display_name", "name"), "Files"),
+      itemCount: numeric(value(transfer, "itemCount", "item_count")) || 1,
+      bytesDone: numeric(value(transfer, "bytesDone", "bytes_done", "transferredBytes", "transferred_bytes")) || 0,
+      totalBytes: numeric(value(transfer, "totalBytes", "total_bytes")) || 0,
+      currentPath: text(value(transfer, "currentPath", "current_path")),
+      destination: text(value(transfer, "destination")),
+      error: text(value(transfer, "error"))
+    };
+  }
+
   function normalizeSnapshot(raw) {
     const snapshot = raw || {};
     const settings = value(snapshot, "settings", "config") || snapshot;
     const clipboardShortcuts = value(settings, "clipboardShortcuts", "clipboard_shortcuts") || {};
     const rawAddresses = value(snapshot, "localAddresses", "local_addresses", "addresses");
-    const addresses = asArray(rawAddresses).map((address) => typeof address === "string" ? address : text(value(address, "address", "ip"))).filter(Boolean);
+    const addresses = (window.MacMirrorShell?.preferredAddresses || ((items) => items.slice(0, 3)))(asArray(rawAddresses).map((address) => typeof address === "string" ? address : text(value(address, "address", "ip"))).filter(Boolean));
     return {
       settings: {
         deviceName: text(value(settings, "deviceName", "device_name", "name"), "This computer"),
@@ -141,6 +161,7 @@
       },
       peers: asArray(value(snapshot, "peers") || value(settings, "peers")).map(normalizePeer),
       approvals: asArray(value(snapshot, "pendingApprovals", "pending_approvals", "approvals")).map(normalizeApproval),
+      transfers: asArray(value(snapshot, "transfers", "fileTransfers", "file_transfers")).map(normalizeTransfer),
       localAddresses: addresses,
       captureReady: value(snapshot, "captureReady", "capture_ready") !== false,
       emulationReady: value(snapshot, "emulationReady", "emulation_ready") !== false,
@@ -342,6 +363,13 @@
     renderOverview(snapshot);
     renderApprovals(snapshot.approvals);
     renderPeers(snapshot.peers, snapshot);
+    window.MacMirrorTransfers.render(snapshot.transfers, {
+      state,
+      elements,
+      icon: icons.computer,
+      escapeHtml,
+      humanize
+    });
     renderSettings(snapshot.settings);
     if (snapshot.lastError && snapshot.lastError !== state.lastPollError) {
       state.lastPollError = snapshot.lastError;
@@ -482,6 +510,16 @@
     }
   });
 
+  elements.transferList.addEventListener("click", async (event) => {
+    const button = event.target.closest('[data-transfer-action="cancel"]');
+    if (!button) return;
+    try {
+      await action(button, () => call("cancel_file_transfer", { transferId: button.dataset.id }), "Transfer cancelled");
+      state.transferSignature = "";
+      await pollSnapshot();
+    } catch (_) {}
+  });
+
   elements.confirmDialog.addEventListener("close", async () => {
     if (elements.confirmDialog.returnValue !== "confirm" || !state.pendingRemove) {
       state.pendingRemove = null;
@@ -551,7 +589,7 @@
         renderMonitors();
       })
     ]);
-    window.setInterval(pollSnapshot, 1500);
+    window.setInterval(pollSnapshot, 500);
     window.setInterval(() => refreshPermissions().catch(() => {}), 15000);
   }
 

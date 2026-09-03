@@ -1,0 +1,70 @@
+(() => {
+  "use strict";
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    const value = bytes / (1024 ** index);
+    return `${value.toLocaleString(undefined, { maximumFractionDigits: index === 0 ? 0 : 1 })} ${units[index]}`;
+  }
+
+  function render(transfers, context) {
+    const { state, elements, icon, escapeHtml, humanize } = context;
+    const signature = JSON.stringify(transfers);
+    if (signature === state.transferSignature) return;
+    state.transferSignature = signature;
+    const activeStates = new Set(["preparing", "waiting-for-drop", "connecting", "transferring"]);
+    const activeCount = transfers.filter((transfer) => activeStates.has(transfer.status)).length;
+    elements.transferSummary.textContent = activeCount
+      ? `${activeCount} active`
+      : transfers.length
+        ? "All transfers finished"
+        : "No active transfers";
+    if (!transfers.length) {
+      elements.transferList.innerHTML = `<div class="empty-state transfer-empty-state"><div class="empty-icon">${icon}</div><h3>Nothing transferred yet</h3><p>File and folder progress will appear here.</p></div>`;
+      return;
+    }
+    elements.transferList.innerHTML = transfers.map((transfer) => {
+      const status = transfer.status;
+      const active = activeStates.has(status);
+      const failed = status === "failed";
+      const completed = status === "completed";
+      const percentage = completed
+        ? 100
+        : transfer.totalBytes > 0
+          ? Math.min(100, Math.max(0, transfer.bytesDone / transfer.totalBytes * 100))
+          : 0;
+      const outgoing = transfer.direction === "send" || transfer.direction === "outgoing";
+      const direction = outgoing ? "Sending to" : "Receiving from";
+      const detail = failed
+        ? transfer.error || "Transfer failed"
+        : completed
+          ? transfer.destination || `${formatBytes(transfer.bytesDone)} transferred`
+          : transfer.totalBytes > 0
+            ? `${formatBytes(transfer.bytesDone)} of ${formatBytes(transfer.totalBytes)}`
+            : humanize(status);
+      return `
+        <article class="transfer-card is-${status}" data-transfer-id="${escapeHtml(transfer.id)}">
+          <div class="transfer-card-head">
+            <span class="transfer-direction" aria-hidden="true">${outgoing ? "↗" : "↙"}</span>
+            <div class="transfer-identity">
+              <h3>${escapeHtml(transfer.displayName)}</h3>
+              <span>${escapeHtml(direction)} ${escapeHtml(transfer.peerName)} · ${transfer.itemCount} ${transfer.itemCount === 1 ? "item" : "items"} · ${escapeHtml(humanize(transfer.trigger))}</span>
+            </div>
+            <span class="connection-state state-${status}">${escapeHtml(humanize(status))}</span>
+          </div>
+          <div class="transfer-progress${!transfer.totalBytes && active ? " is-indeterminate" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(percentage)}">
+            <span style="width:${transfer.totalBytes || completed ? percentage : 0}%"></span>
+          </div>
+          <div class="transfer-meta">
+            <span title="${escapeHtml(transfer.currentPath || detail)}">${escapeHtml(transfer.currentPath || detail)}</span>
+            <strong>${escapeHtml(detail)}</strong>
+            ${active ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="cancel" data-id="${escapeHtml(transfer.id)}">Cancel</button>` : ""}
+          </div>
+        </article>`;
+    }).join("");
+  }
+
+  window.MacMirrorTransfers = { render };
+})();
