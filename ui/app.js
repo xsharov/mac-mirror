@@ -330,8 +330,7 @@
     if (!permissions) return;
     const entries = [
       ["Accessibility", value(permissions, "accessibility") === true],
-      ["Input monitoring", value(permissions, "inputMonitoring", "input_monitoring") === true],
-      ["Input control", value(permissions, "inputControl", "input_control") === true]
+      ["Input Monitoring", value(permissions, "inputMonitoring", "input_monitoring") === true]
     ];
     const allGranted = entries.every(([, granted]) => granted);
     elements.permissionSummary.textContent = allGranted ? "Ready to send and capture input." : "Permission is required to share input.";
