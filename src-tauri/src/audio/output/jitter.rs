@@ -106,11 +106,12 @@ impl JitterBuffer {
         self.reference_sequence = packet.sequence;
         self.stats.accepted_packets.fetch_add(1, Ordering::Relaxed);
         self.publish_buffered();
-        if !self.primed && self.buffered >= self.target_packets {
-            if let Some(first) = self.minimum_index() {
-                self.next_index = first;
-                self.primed = true;
-            }
+        if !self.primed
+            && self.buffered >= self.target_packets
+            && let Some(first) = self.minimum_index()
+        {
+            self.next_index = first;
+            self.primed = true;
         }
     }
 
