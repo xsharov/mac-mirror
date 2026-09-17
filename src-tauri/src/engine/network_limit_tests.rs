@@ -70,7 +70,7 @@ async fn queued_and_pending_connections_keep_admission_until_dropped() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (tx, mut rx) = tokio_mpsc::channel(64);
-        spawn_tcp_listener(listener, tx);
+        let listener_task = spawn_tcp_listener(listener, tx);
         let mut clients = Vec::new();
         let mut events = Vec::new();
         for _ in 0..admission::MAX_PRECONNECTIONS_PER_IP {
@@ -92,21 +92,35 @@ async fn queued_and_pending_connections_keep_admission_until_dropped() {
         drop(pending);
         clients.push(hello_client(address).await);
         assert!(matches!(rx.recv().await, Some(NetworkEvent::InboundHello { .. })));
+        listener_task.abort();
     }).await;
 }
 
 #[tokio::test]
-async fn oversized_handshake_closes_and_next_normal_connection_succeeds() {
+async fn transfer_handshake_keeps_its_binding_and_releases_admission_on_drop() {
     LocalSet::new().run_until(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (tx, mut rx) = tokio_mpsc::channel(1);
-        spawn_tcp_listener(listener, tx);
+        let listener_task = spawn_tcp_listener(listener, tx);
+        let mut client = TcpStream::connect(address).await.unwrap();
+        let binding = TransferBinding::random(7);
+        protocol::write_frame(&mut client, &WireMessage::TransferHello { binding: binding.clone() })
+            .await.unwrap();
+        let event = timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+        match event {
+            NetworkEvent::InboundTransfer { binding: received, admission, .. } => {
+                assert_eq!(received, binding);
+                drop(admission);
+            }
+            _ => panic!("expected TransferHello"),
+        }
         let mut oversized = TcpStream::connect(address).await.unwrap();
         oversized.write_all(&((protocol::MAX_HANDSHAKE_FRAME_SIZE + 1) as u32).to_be_bytes())
             .await.unwrap();
         assert_connection_closed(oversized).await;
         let _valid = hello_client(address).await;
         assert!(matches!(rx.recv().await, Some(NetworkEvent::InboundHello { .. })));
+        listener_task.abort();
     }).await;
 }

@@ -1,0 +1,315 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use crossbeam_channel::{Receiver, Sender, bounded};
+
+use super::{DragItem, DragOffer, DragOperation, MacFileBridgeEvent, PromiseDestination};
+
+pub(super) struct BridgeCore {
+    event_tx: Sender<MacFileBridgeEvent>,
+    state: Mutex<CoreState>,
+}
+
+#[derive(Default)]
+struct CoreState {
+    active_session: Option<String>,
+    drags: HashMap<String, CoreDrag>,
+}
+
+struct CoreDrag {
+    order: Vec<String>,
+    promises: HashMap<String, CorePromise>,
+    dropped_emitted: bool,
+    ended: bool,
+}
+
+struct CorePromise {
+    destination: Option<PromiseDestination>,
+    completion_tx: Sender<Result<(), String>>,
+    completion_sent: bool,
+    handler_finished: bool,
+}
+
+pub(super) struct PreparedPromise {
+    pub(super) item: DragItem,
+    pub(super) completion_rx: Receiver<Result<(), String>>,
+}
+
+impl BridgeCore {
+    pub(super) fn new(event_tx: Sender<MacFileBridgeEvent>) -> Self {
+        Self {
+            event_tx,
+            state: Mutex::new(CoreState::default()),
+        }
+    }
+
+    pub(super) fn reserve(&self, offer: &DragOffer) -> Result<Vec<PreparedPromise>, String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "file bridge state is poisoned")?;
+        if let Some(active) = &state.active_session {
+            return Err(format!("native drag {active} is still active"));
+        }
+        if state.drags.contains_key(&offer.drag_id) {
+            return Err(format!("drag {} already exists", offer.drag_id));
+        }
+        let mut promises = HashMap::new();
+        let mut prepared = Vec::with_capacity(offer.items.len());
+        for item in &offer.items {
+            let (completion_tx, completion_rx) = bounded(1);
+            promises.insert(
+                item.promise_id.clone(),
+                CorePromise {
+                    destination: None,
+                    completion_tx,
+                    completion_sent: false,
+                    handler_finished: false,
+                },
+            );
+            prepared.push(PreparedPromise {
+                item: item.clone(),
+                completion_rx,
+            });
+        }
+        state.active_session = Some(offer.drag_id.clone());
+        state.drags.insert(
+            offer.drag_id.clone(),
+            CoreDrag {
+                order: offer
+                    .items
+                    .iter()
+                    .map(|item| item.promise_id.clone())
+                    .collect(),
+                promises,
+                dropped_emitted: false,
+                ended: false,
+            },
+        );
+        Ok(prepared)
+    }
+
+    pub(super) fn started(&self, drag_id: &str) {
+        let _ = self.event_tx.send(MacFileBridgeEvent::Started {
+            drag_id: drag_id.to_owned(),
+        });
+    }
+
+    pub(super) fn register_destination(
+        &self,
+        drag_id: &str,
+        destination: PromiseDestination,
+    ) -> Result<(), String> {
+        let event = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "file bridge state is poisoned")?;
+            let drag = state
+                .drags
+                .get_mut(drag_id)
+                .ok_or_else(|| format!("drag {drag_id} is no longer available"))?;
+            let promise = drag
+                .promises
+                .get_mut(&destination.promise_id)
+                .ok_or_else(|| format!("unknown promise {}", destination.promise_id))?;
+            if promise.destination.is_some() {
+                return Err(format!(
+                    "promise {} was requested twice",
+                    destination.promise_id
+                ));
+            }
+            promise.destination = Some(destination);
+            if !drag.dropped_emitted
+                && drag
+                    .order
+                    .iter()
+                    .all(|id| drag.promises[id].destination.is_some())
+            {
+                drag.dropped_emitted = true;
+                Some(MacFileBridgeEvent::Dropped {
+                    drag_id: drag_id.to_owned(),
+                    destinations: drag
+                        .order
+                        .iter()
+                        .filter_map(|id| drag.promises[id].destination.clone())
+                        .collect(),
+                })
+            } else {
+                None
+            }
+        };
+        if let Some(event) = event {
+            let _ = self.event_tx.send(event);
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_promise(
+        &self,
+        drag_id: &str,
+        promise_id: &str,
+        destination: &Path,
+        result: Result<(), String>,
+    ) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "file bridge state is poisoned")?;
+        let drag = state
+            .drags
+            .get_mut(drag_id)
+            .ok_or_else(|| format!("unknown drag {drag_id}"))?;
+        let promise = drag
+            .promises
+            .get_mut(promise_id)
+            .ok_or_else(|| format!("unknown promise {promise_id}"))?;
+        let expected = promise
+            .destination
+            .as_ref()
+            .ok_or_else(|| format!("promise {promise_id} has not been requested by Finder"))?;
+        if expected.destination_path != destination {
+            return Err(format!(
+                "promise {promise_id} destination mismatch: expected {}, got {}",
+                expected.destination_path.display(),
+                destination.display()
+            ));
+        }
+        if promise.completion_sent {
+            return Err(format!("promise {promise_id} was already completed"));
+        }
+        promise
+            .completion_tx
+            .send(result)
+            .map_err(|_| format!("Finder stopped waiting for promise {promise_id}"))?;
+        promise.completion_sent = true;
+        Ok(())
+    }
+
+    pub(super) fn handler_finished(&self, drag_id: &str, promise_id: &str) {
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
+            Err(_) => return,
+        };
+        let remove = if let Some(drag) = state.drags.get_mut(drag_id) {
+            if let Some(promise) = drag.promises.get_mut(promise_id) {
+                promise.handler_finished = true;
+            }
+            drag.ended
+                && drag
+                    .promises
+                    .values()
+                    .all(|promise| promise.handler_finished)
+        } else {
+            false
+        };
+        if remove {
+            state.drags.remove(drag_id);
+        }
+    }
+
+    pub(super) fn ended(&self, drag_id: &str, operation: DragOperation) {
+        let mut cancelled = false;
+        let mut finished = false;
+        if let Ok(mut state) = self.state.lock() {
+            if state.active_session.as_deref() == Some(drag_id) {
+                state.active_session = None;
+            }
+            if let Some(drag) = state.drags.get_mut(drag_id) {
+                drag.ended = true;
+                if operation == DragOperation::None {
+                    for promise in drag.promises.values_mut() {
+                        if !promise.completion_sent {
+                            let _ = promise
+                                .completion_tx
+                                .send(Err("drag was cancelled".to_owned()));
+                            promise.completion_sent = true;
+                        }
+                    }
+                    cancelled = true;
+                } else {
+                    finished = drag
+                        .promises
+                        .values()
+                        .all(|promise| promise.handler_finished);
+                }
+            }
+            if cancelled || finished {
+                state.drags.remove(drag_id);
+            }
+        }
+        if cancelled {
+            let _ = self.event_tx.send(MacFileBridgeEvent::Cancelled {
+                drag_id: drag_id.to_owned(),
+            });
+        }
+        let _ = self.event_tx.send(MacFileBridgeEvent::Ended {
+            drag_id: drag_id.to_owned(),
+            operation,
+        });
+    }
+
+    pub(super) fn abort_start(&self, drag_id: &str, error: String) {
+        if let Ok(mut state) = self.state.lock() {
+            if state.active_session.as_deref() == Some(drag_id) {
+                state.active_session = None;
+            }
+            state.drags.remove(drag_id);
+        }
+        let _ = self.event_tx.send(MacFileBridgeEvent::Failed {
+            drag_id: drag_id.to_owned(),
+            promise_id: None,
+            error,
+        });
+    }
+
+    pub(super) fn fail_drag(&self, drag_id: &str, error: String) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "file bridge state is poisoned")?;
+        let drag = state
+            .drags
+            .get_mut(drag_id)
+            .ok_or_else(|| format!("unknown drag {drag_id}"))?;
+        for promise in drag.promises.values_mut() {
+            if !promise.completion_sent {
+                let _ = promise.completion_tx.send(Err(error.clone()));
+                promise.completion_sent = true;
+            }
+        }
+        drop(state);
+        let _ = self.event_tx.send(MacFileBridgeEvent::Failed {
+            drag_id: drag_id.to_owned(),
+            promise_id: None,
+            error,
+        });
+        Ok(())
+    }
+
+    pub(super) fn promise_failed(&self, drag_id: &str, promise_id: &str, error: String) {
+        let _ = self.event_tx.send(MacFileBridgeEvent::Failed {
+            drag_id: drag_id.to_owned(),
+            promise_id: Some(promise_id.to_owned()),
+            error,
+        });
+    }
+
+    pub(super) fn contains_drag(&self, drag_id: &str) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|state| state.drags.contains_key(drag_id))
+    }
+
+    pub(super) fn shutdown(&self, error: String) {
+        let drag_ids = self
+            .state
+            .lock()
+            .map(|state| state.drags.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for drag_id in drag_ids {
+            let _ = self.fail_drag(&drag_id, error.clone());
+        }
+    }
+}

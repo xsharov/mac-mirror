@@ -114,6 +114,7 @@ impl Engine {
             != peer.address;
         let connection_id = self.connection_key_for_peer(id);
         if !enabled || endpoint_changed {
+            self.fail_file_transfers_for_peer(id, "peer configuration changed");
             if self
                 .control
                 .as_ref()
@@ -126,10 +127,9 @@ impl Engine {
                     .receiving
                     .as_ref()
                     .is_some_and(|receiving| receiving.device_id == connection_id)
+                    && let Some(receiving) = self.receiving.take()
                 {
-                    if let Some(receiving) = self.receiving.take() {
-                        self.destroy_receiving(receiving).await;
-                    }
+                    self.destroy_receiving(receiving).await;
                 }
                 self.connections.remove(&connection_id);
             }
@@ -147,16 +147,16 @@ impl Engine {
 
     async fn remove_peer(&mut self, id: DeviceId) -> Result<(), String> {
         let connection_id = self.connection_key_for_peer(id);
+        self.fail_file_transfers_for_peer(id, "peer was removed");
         self.release_control().await;
         if let Some(connection_id) = connection_id {
             if self
                 .receiving
                 .as_ref()
                 .is_some_and(|receiving| receiving.device_id == connection_id)
+                && let Some(receiving) = self.receiving.take()
             {
-                if let Some(receiving) = self.receiving.take() {
-                    self.destroy_receiving(receiving).await;
-                }
+                self.destroy_receiving(receiving).await;
             }
             self.connections.remove(&connection_id);
         }
@@ -211,6 +211,18 @@ impl Engine {
                 }
             }
         }
+        if let Some(bridge) = self.file_bridge.as_ref() {
+            let edges = self
+                .settings
+                .peers
+                .iter()
+                .filter(|peer| peer.enabled && self.connection_key_for_peer(peer.id).is_some())
+                .map(|peer| peer.edge)
+                .collect::<Vec<_>>();
+            if let Err(error) = bridge.configure_edges(edges) {
+                self.set_error(error);
+            }
+        }
     }
 
     async fn release_control(&mut self) {
@@ -224,7 +236,7 @@ impl Engine {
             .connection_key_for_peer(control.active_peer)
             .and_then(|id| self.connections.get(&id))
             .map(|connection| connection.session_id);
-        if session_id.is_some() {
+        if let Some(session_id) = session_id {
             for key in control.pressed_keys {
                 self.send_reliable_input(
                     control.active_peer,
@@ -249,7 +261,7 @@ impl Engine {
             self.send_control(
                 control.active_peer,
                 WireMessage::Leave {
-                    session_id: session_id.expect("connection checked"),
+                    session_id,
                     transfer_id: control.transfer_id,
                 },
             );
@@ -291,6 +303,9 @@ impl Engine {
     async fn disconnect(&mut self, id: DeviceId, error: String) {
         let peer_id = self.peer_id_for_connection(id);
         self.connections.remove(&id);
+        self.refresh_file_drag_edges();
+        self.remote_clipboard_sequences.remove(&peer_id);
+        self.fail_file_transfers_for_peer(peer_id, &error);
         if self
             .control
             .as_ref()
@@ -302,10 +317,9 @@ impl Engine {
             .receiving
             .as_ref()
             .is_some_and(|receiving| receiving.device_id == id)
+            && let Some(receiving) = self.receiving.take()
         {
-            if let Some(receiving) = self.receiving.take() {
-                self.destroy_receiving(receiving).await;
-            }
+            self.destroy_receiving(receiving).await;
         }
         self.set_peer_status(peer_id, PeerStatus::Disconnected, Some(error));
         if let Some(peer) = self
@@ -316,10 +330,11 @@ impl Engine {
         {
             let tx = self.event_tx.clone();
             let settings = self.settings.clone();
-            tokio::task::spawn_local(async move {
+            let task = tokio::task::spawn_local(async move {
                 sleep(Duration::from_secs(2)).await;
                 connect_peer(peer, settings, tx).await;
             });
+            self.network_tasks.push(task.abort_handle());
         }
     }
 
@@ -327,29 +342,64 @@ impl Engine {
         if !self.settings.clipboard_enabled {
             return;
         }
-        let payloads = if let Some(clipboard) = &self.clipboard {
-            let mut payloads = Vec::new();
+        let payload = if let Some(clipboard) = &self.clipboard {
+            let mut latest = None;
             while let Ok(Some(payload)) = clipboard.try_recv() {
-                payloads.push(payload);
+                latest = Some(payload);
             }
-            payloads
+            latest
         } else {
-            Vec::new()
+            None
         };
-        for payload in payloads {
-            let ids = self.connections.keys().copied().collect::<Vec<_>>();
-            for id in ids {
-                if let Some(connection) = self.connections.get(&id) {
-                    self.send_control(
-                        id,
-                        WireMessage::Clipboard {
-                            session_id: connection.session_id,
-                            sequence: self.next_sequence,
-                            payload: payload.clone(),
-                        },
-                    );
-                    self.next_sequence = self.next_sequence.wrapping_add(1);
+        let Some(payload) = payload else {
+            return;
+        };
+        let observation_before = self
+            .file_bridge
+            .as_ref()
+            .map(FileBridge::current_clipboard_observation);
+        if self
+            .clipboard
+            .as_ref()
+            .and_then(|clipboard| clipboard.read_current().ok())
+            .flatten()
+            .as_ref()
+            != Some(&payload)
+        {
+            return;
+        }
+        let observation_after = self
+            .file_bridge
+            .as_ref()
+            .map(FileBridge::current_clipboard_observation);
+        match (observation_before, observation_after) {
+            (None, None) => {}
+            (Some(Ok(before)), Some(Ok(after)))
+                if before == after && after.kind == ClipboardContentKind::Regular =>
+            {
+                if !self
+                    .clipboard_arbiter
+                    .observe(after.generation, ClipboardContentKind::Regular)
+                {
+                    return;
                 }
+            }
+            _ => return,
+        }
+        self.note_local_clipboard_change();
+        self.supersede_outgoing_file_clipboards();
+        let ids = self.connections.keys().copied().collect::<Vec<_>>();
+        for id in ids {
+            if let Some(connection) = self.connections.get(&id) {
+                self.send_control(
+                    id,
+                    WireMessage::Clipboard {
+                        session_id: connection.session_id,
+                        sequence: self.next_sequence,
+                        payload: payload.clone(),
+                    },
+                );
+                self.next_sequence = self.next_sequence.wrapping_add(1);
             }
         }
     }

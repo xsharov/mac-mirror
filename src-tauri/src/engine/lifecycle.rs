@@ -16,7 +16,13 @@ impl Engine {
             capture: None,
             emulation: None,
             clipboard,
+            file_bridge: None,
             connections: HashMap::new(),
+            file_transfers: HashMap::new(),
+            next_file_transfer_order: 1,
+            remote_clipboard_sequences: HashMap::new(),
+            latest_clipboard_epoch: 0,
+            clipboard_arbiter: ClipboardGenerationArbiter::default(),
             pending: HashMap::new(),
             control: None,
             receiving: None,
@@ -26,6 +32,7 @@ impl Engine {
             event_rx,
             event_tx,
             udp_sender: None,
+            network_tasks: Vec::new(),
             monitor_tx,
             shutdown_reply: None,
             shutting_down: false,
@@ -68,8 +75,11 @@ impl Engine {
         match UdpSocket::bind(bind).await {
             Ok(socket) => {
                 let socket = std::sync::Arc::new(socket);
-                spawn_udp_receiver(socket.clone(), self.event_tx.clone());
-                self.udp_sender = Some(spawn_udp_sender(socket.clone()));
+                self.network_tasks
+                    .push(spawn_udp_receiver(socket.clone(), self.event_tx.clone()));
+                let (sender, task) = spawn_udp_sender(socket);
+                self.udp_sender = Some(sender);
+                self.network_tasks.push(task);
             }
             Err(error) => {
                 self.set_error(format!("cannot listen for input on {bind}: {error}"));
@@ -77,7 +87,9 @@ impl Engine {
             }
         }
         match TcpListener::bind(bind).await {
-            Ok(listener) => spawn_tcp_listener(listener, self.event_tx.clone()),
+            Ok(listener) => self
+                .network_tasks
+                .push(spawn_tcp_listener(listener, self.event_tx.clone())),
             Err(error) => {
                 self.set_error(format!("cannot listen for connections on {bind}: {error}"));
                 return;
@@ -112,6 +124,7 @@ impl Engine {
                 _ = command_tick.tick() => {
                     self.drain_commands().await;
                     self.drain_clipboard().await;
+                    self.drain_file_bridge().await;
                     if self.shutting_down { break; }
                 }
                 _ = heartbeat.tick() => self.heartbeat().await,
@@ -119,6 +132,21 @@ impl Engine {
             }
         }
         self.release_control().await;
+        if let Some(receiving) = self.receiving.take() {
+            self.destroy_receiving(receiving).await;
+        }
+        for transfer in self.file_transfers.values() {
+            transfer.cancellation.cancel();
+        }
+        if let Some(bridge) = self.file_bridge.take() {
+            bridge.shutdown();
+        }
+        self.pending.clear();
+        self.connections.clear();
+        self.udp_sender.take();
+        for task in self.network_tasks.drain(..) {
+            task.abort();
+        }
         if let Some(emulation) = self.emulation.as_ref() {
             emulation.terminate().await;
         }
@@ -174,6 +202,14 @@ impl Engine {
                             windows_layout_switch,
                         )
                         .await;
+                    let _ = reply.send(result);
+                }
+                EngineCommand::CancelFileTransfer(id, reply) => {
+                    let result = self.cancel_file_transfer(&id);
+                    let _ = reply.send(result);
+                }
+                EngineCommand::AttachFileBridge(app, reply) => {
+                    let result = self.attach_file_bridge(app);
                     let _ = reply.send(result);
                 }
                 EngineCommand::Release => self.release_control().await,

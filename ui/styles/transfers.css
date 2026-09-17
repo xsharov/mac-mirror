@@ -1,0 +1,137 @@
+.transfer-section {
+  position: relative;
+}
+
+.transfer-summary {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.transfer-list {
+  display: grid;
+  gap: 12px;
+}
+
+.transfer-empty-state {
+  min-height: 150px;
+}
+
+.transfer-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.transfer-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.transfer-direction {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.transfer-identity {
+  min-width: 0;
+}
+
+.transfer-identity h3 {
+  overflow: hidden;
+  margin: 0 0 3px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-identity span,
+.transfer-meta span {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.transfer-progress {
+  overflow: hidden;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+}
+
+.transfer-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #7ee7d4);
+  transition: width 180ms ease;
+}
+
+.transfer-progress.is-indeterminate span {
+  animation: transfer-indeterminate 1.2s ease-in-out infinite alternate;
+}
+
+.transfer-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.transfer-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-meta strong {
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.transfer-card.is-failed .transfer-direction,
+.transfer-card.is-failed .connection-state {
+  color: var(--danger);
+}
+
+.transfer-card.is-failed .transfer-progress span {
+  background: var(--danger);
+}
+
+.transfer-card.is-completed .transfer-progress span {
+  background: var(--success);
+}
+
+@keyframes transfer-indeterminate {
+  from { transform: translateX(-20%); }
+  to { transform: translateX(220%); }
+}
+
+@media (max-width: 720px) {
+  .transfer-card-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .transfer-card-head .connection-state {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .transfer-meta {
+    grid-template-columns: 1fr auto;
+  }
+
+  .transfer-meta span {
+    grid-column: 1 / -1;
+  }
+}

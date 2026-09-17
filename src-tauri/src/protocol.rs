@@ -1,4 +1,7 @@
-use crate::model::{DeviceId, Edge};
+use crate::{
+    file_transfer::{TransferBinding, TransferId as FileTransferId},
+    model::{DeviceId, Edge},
+};
 use serde::{Deserialize, Serialize};
 use std::{io, ops::Deref};
 use thiserror::Error;
@@ -10,7 +13,7 @@ pub use handshake::{
     validate_device_name, write_handshake_frame,
 };
 
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const UDP_MAGIC: [u8; 4] = *b"LMN1";
 pub const MAX_FRAME_SIZE: usize = 64 * 1024 * 1024;
 pub const MAX_DATAGRAM_SIZE: usize = 51;
@@ -78,12 +81,54 @@ pub enum WireMessage {
         sequence: Sequence,
         payload: ClipboardPayload,
     },
+    FileOffer {
+        binding: TransferBinding,
+        trigger: FileTransferTrigger,
+        sequence: Option<Sequence>,
+        items: Vec<FileOfferItem>,
+    },
+    FileAccept {
+        session_id: SessionId,
+        transfer_id: FileTransferId,
+    },
+    FileReject {
+        session_id: SessionId,
+        transfer_id: FileTransferId,
+        reason: String,
+    },
+    FileCancel {
+        session_id: SessionId,
+        transfer_id: FileTransferId,
+    },
+    FileFailed {
+        session_id: SessionId,
+        transfer_id: FileTransferId,
+        reason: String,
+    },
+    TransferHello {
+        binding: TransferBinding,
+    },
     Ping {
         nonce: u64,
     },
     Pong {
         nonce: u64,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileTransferTrigger {
+    Clipboard,
+    DragDrop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileOfferItem {
+    pub name: String,
+    pub is_directory: bool,
+    pub size: Option<u64>,
 }
 
 impl WireMessage {

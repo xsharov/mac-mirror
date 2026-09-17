@@ -1,5 +1,6 @@
 impl Engine {
     async fn heartbeat(&mut self) {
+        self.network_tasks.retain(|task| !task.is_finished());
         let now = std::time::Instant::now();
         self.pending
             .retain(|_, pending| now.duration_since(pending.requested_at) < APPROVAL_TIMEOUT);
@@ -63,7 +64,8 @@ impl Engine {
         self.set_peer_status(peer.id, PeerStatus::Connecting, None);
         let settings = self.settings.clone();
         let tx = self.event_tx.clone();
-        tokio::task::spawn_local(connect_peer(peer, settings, tx));
+        let task = tokio::task::spawn_local(connect_peer(peer, settings, tx));
+        self.network_tasks.push(task.abort_handle());
     }
 
     fn switch_monitor(&self, id: DeviceId, local: bool) {
@@ -133,6 +135,12 @@ impl Engine {
                 address: pending.address.to_string(),
                 requested_at_ms: now_ms(),
             })
+            .collect();
+        let mut transfers = self.file_transfers.values().collect::<Vec<_>>();
+        transfers.sort_by_key(|transfer| std::cmp::Reverse(transfer.order));
+        self.snapshot.transfers = transfers
+            .into_iter()
+            .map(|transfer| transfer.snapshot.clone())
             .collect();
     }
 

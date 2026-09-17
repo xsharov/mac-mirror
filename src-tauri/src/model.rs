@@ -11,6 +11,7 @@ pub enum ShortcutModifier {
     Meta,
 }
 
+#[allow(clippy::derivable_impls)]
 impl Default for ShortcutModifier {
     fn default() -> Self {
         #[cfg(target_os = "macos")]

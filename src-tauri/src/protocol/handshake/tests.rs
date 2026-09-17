@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    file_transfer::TransferBinding,
     model::DeviceId,
     protocol::{ClipboardPayload, InputDatagram, InputEvent, KeyboardEvent},
 };
@@ -72,6 +73,9 @@ async fn valid_handshakes_keep_the_existing_wire_format() {
         },
         WireMessage::Rejected {
             reason: "rejected by user".to_owned(),
+        },
+        WireMessage::TransferHello {
+            binding: TransferBinding::random(7),
         },
     ];
     for message in messages {

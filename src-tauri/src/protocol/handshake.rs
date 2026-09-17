@@ -68,7 +68,8 @@ fn validate(message: &WireMessage) -> Result<(), ProtocolError> {
             validate_device_name(device_name)?;
         }
         WireMessage::AwaitingApproval
-        | WireMessage::Rejected { .. } => {}
+        | WireMessage::Rejected { .. }
+        | WireMessage::TransferHello { .. } => {}
         _ => return Err(ProtocolError::UnexpectedHandshakeMessage),
     }
     Ok(())

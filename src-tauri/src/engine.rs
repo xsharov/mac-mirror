@@ -27,6 +27,11 @@ use tokio::{
 use crate::{
     clipboard::ClipboardService,
     config::ConfigStore,
+    file_bridge::{ClipboardContentKind, ClipboardGenerationArbiter, FileBridge},
+    file_transfer::{
+        CancellationToken, PreparedTransfer, ReceivedTransfer, TransferBinding,
+        TransferId as FileTransferId, TransferProgress, TransferStage,
+    },
     model::{
         AppSettings, ClipboardShortcuts, DeviceId, Edge, PeerConfig, PeerSnapshot, PeerStatus,
         PendingApproval, ShortcutModifier,
@@ -55,6 +60,7 @@ pub struct EngineSnapshot {
     pub emulation_ready: bool,
     pub active_peer: Option<DeviceId>,
     pub controlled_by: Option<DeviceId>,
+    pub transfers: Vec<FileTransferSnapshot>,
     pub last_error: Option<String>,
 }
 
@@ -75,6 +81,7 @@ impl EngineSnapshot {
             emulation_ready: false,
             active_peer: None,
             controlled_by: None,
+            transfers: Vec::new(),
             last_error: None,
         }
     }
@@ -95,6 +102,8 @@ pub(crate) enum EngineCommand {
         windows_layout_switch: bool,
         reply: Sender<Result<(), String>>,
     },
+    CancelFileTransfer(String, Sender<Result<(), String>>),
+    AttachFileBridge(tauri::AppHandle, Sender<Result<(), String>>),
     Release,
     Shutdown,
     ShutdownAndWait(Sender<()>),
@@ -199,12 +208,26 @@ fn engine_thread(
 struct Connection {
     key_id: DeviceId,
     remote_device_id: DeviceId,
+    remote_device_name: String,
     outbound: bool,
     address: SocketAddr,
     udp_address: SocketAddr,
     session_id: SessionId,
     control_tx: tokio_mpsc::Sender<WireMessage>,
+    _tasks: ConnectionTasks,
     last_seen: std::time::Instant,
+}
+
+struct ConnectionTasks {
+    reader: tokio::task::AbortHandle,
+    writer: tokio::task::AbortHandle,
+}
+
+impl Drop for ConnectionTasks {
+    fn drop(&mut self) {
+        self.reader.abort();
+        self.writer.abort();
+    }
 }
 
 enum NetworkEvent {
@@ -221,7 +244,32 @@ enum NetworkEvent {
     Rejected(DeviceId, String),
     Disconnected(DeviceId, SessionId, String),
     Input(SocketAddr, InputDatagram),
+    InboundTransfer {
+        binding: crate::file_transfer::TransferBinding,
+        address: SocketAddr,
+        writer: WriteHalf<TcpStream>,
+        reader: ReadHalf<TcpStream>,
+        admission: AdmissionPermit,
+    },
+    TransferPrepared(Result<PreparedTransfer, String>, FileTransferId),
+    TransferProgress(TransferProgress),
+    TransferFinished(
+        FileTransferId,
+        Result<TransferTaskResult, TransferTaskError>,
+    ),
+    TransferRetry(FileTransferId, u8),
+    TransferDeadline(FileTransferId, u8),
     ListenerError(String),
+}
+
+enum TransferTaskResult {
+    Sent,
+    Received(ReceivedTransfer),
+}
+
+struct TransferTaskError {
+    message: String,
+    retryable: bool,
 }
 
 #[derive(Clone)]
@@ -245,6 +293,7 @@ struct ControlState {
     transfer_id: TransferId,
     acknowledged: bool,
     pressed_keys: HashSet<u32>,
+    pending_inputs: Vec<protocol::InputEvent>,
 }
 
 struct ReceivingState {
@@ -255,6 +304,7 @@ struct ReceivingState {
     pressed_buttons: HashSet<u32>,
     layout_switch: LayoutSwitchState,
     shortcut_state: ClipboardShortcutState,
+    deferred_file_paste: Option<FileTransferId>,
 }
 
 struct Engine {
@@ -265,7 +315,13 @@ struct Engine {
     capture: Option<CaptureService>,
     emulation: Option<EmulationService>,
     clipboard: Option<ClipboardService>,
+    file_bridge: Option<FileBridge>,
     connections: HashMap<DeviceId, Connection>,
+    file_transfers: HashMap<FileTransferId, ManagedFileTransfer>,
+    next_file_transfer_order: u64,
+    remote_clipboard_sequences: HashMap<DeviceId, (SessionId, u64)>,
+    latest_clipboard_epoch: u64,
+    clipboard_arbiter: ClipboardGenerationArbiter,
     pending: HashMap<DeviceId, PendingConnection>,
     control: Option<ControlState>,
     receiving: Option<ReceivingState>,
@@ -275,6 +331,7 @@ struct Engine {
     event_rx: tokio_mpsc::Receiver<NetworkEvent>,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
     udp_sender: Option<tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)>>,
+    network_tasks: Vec<tokio::task::AbortHandle>,
     monitor_tx: Sender<(String, u16)>,
     shutdown_reply: Option<Sender<()>>,
     shutting_down: bool,
@@ -288,7 +345,11 @@ include!("engine/layout.rs");
 
 include!("engine/shortcuts.rs");
 
+include!("engine/files.rs");
+
 include!("engine/io.rs");
+
+include!("engine/transport.rs");
 
 include!("engine/peers.rs");
 

@@ -1,0 +1,63 @@
+impl Engine {
+    async fn handle_inbound_transfer(
+        &mut self,
+        binding: TransferBinding,
+        address: SocketAddr,
+        reader: ReadHalf<TcpStream>,
+        writer: WriteHalf<TcpStream>,
+    ) {
+        let Some(transfer) = self.file_transfers.get(&binding.transfer_id) else {
+            return;
+        };
+        let Some(connection) = self
+            .connection_key_for_peer(transfer.peer_id)
+            .and_then(|id| self.connections.get(&id))
+        else {
+            return;
+        };
+        if transfer.binding != binding
+            || connection.session_id != binding.session_id
+            || connection.address.ip() != address.ip()
+        {
+            return;
+        }
+        let task = self.file_transfers.get_mut(&binding.transfer_id).and_then(|transfer| {
+            if transfer.finalized
+                || transfer.snapshot.status != FileTransferStatus::Connecting
+                || transfer.cancellation.is_cancelled()
+            {
+                return None;
+            }
+            let ManagedFileTransferRole::Incoming {
+                items,
+                destination,
+                started,
+                attempts,
+                ..
+            } = &mut transfer.role
+            else {
+                return None;
+            };
+            if *started || *attempts >= MAX_FILE_TRANSFER_ATTEMPTS {
+                return None;
+            }
+            let destination = destination.clone()?;
+            *started = true;
+            *attempts += 1;
+            transfer.snapshot.status = FileTransferStatus::Transferring;
+            transfer.snapshot.error.clear();
+            Some((destination, items.clone(), transfer.cancellation.clone()))
+        });
+        if let Some((destination, items, cancellation)) = task {
+            spawn_incoming_file_transfer(
+                binding,
+                destination,
+                items,
+                reader,
+                writer,
+                cancellation,
+                self.event_tx.clone(),
+            );
+        }
+    }
+}

@@ -3,6 +3,8 @@ mod audio_commands;
 mod clipboard;
 mod config;
 mod engine;
+mod file_bridge;
+mod file_transfer;
 mod model;
 mod monitor;
 mod permissions;
@@ -172,6 +174,16 @@ fn release_capture(state: tauri::State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn cancel_file_transfer(
+    transfer_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .engine
+        .request(|reply| engine::EngineCommand::CancelFileTransfer(transfer_id, reply))?
+}
+
+#[tauri::command]
 fn request_permissions() -> permissions::PermissionState {
     permissions::request()
 }
@@ -214,17 +226,21 @@ async fn toggle_monitor_input(monitor_id: String, first: u16, second: u16) -> Re
 }
 
 pub fn run() {
-    let store = config::ConfigStore::at_default_location().expect("configuration path");
-    let settings = store.load_or_create().expect("configuration");
-    let engine = EngineHandle::start(store, settings).expect("input engine");
     let builder = tauri::Builder::default();
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+        if arguments.iter().any(|argument| argument == "--quit") {
+            app.exit(0);
+        } else {
+            tray::show_main_window(app);
+        }
+    }));
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_autostart::init(
         tauri_plugin_autostart::MacosLauncher::LaunchAgent,
         Some(vec!["--minimized"]),
     ));
     let app = builder
-        .manage(AppState { engine })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             add_peer,
@@ -234,6 +250,7 @@ pub fn run() {
             reject_connection,
             update_settings,
             release_capture,
+            cancel_file_transfer,
             request_permissions,
             get_permissions,
             list_monitors,
@@ -257,6 +274,16 @@ pub fn run() {
             audio_commands::send_media_command
         ])
         .setup(|app| {
+            let store = config::ConfigStore::at_default_location().expect("configuration path");
+            let settings = store.load_or_create().expect("configuration");
+            let engine = EngineHandle::start(store, settings).expect("input engine");
+            app.manage(AppState { engine });
+            let bridge_result = app.state::<AppState>().engine.request(|reply| {
+                engine::EngineCommand::AttachFileBridge(app.handle().clone(), reply)
+            });
+            if let Ok(Err(error)) | Err(error) = bridge_result {
+                log::error!("file bridge unavailable: {error}");
+            }
             #[cfg(target_os = "macos")]
             {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -296,25 +323,27 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+            if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
             }
         })
         .build(tauri::generate_context!())
         .expect("tauri application");
-    let engine_handle = app.state::<AppState>().engine.clone();
     app.run(|app, event| {
-        if matches!(event, RunEvent::ExitRequested { .. }) {
-            if let Some(state) = app.try_state::<AppState>() {
-                let _ = state.engine.send(engine::EngineCommand::Shutdown);
-            }
-            tray::stop_audio(app);
+        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+            shutdown_application(app);
         }
     });
-    let _ = engine_handle.shutdown_and_wait();
+}
+
+fn shutdown_application(app: &tauri::AppHandle) {
+    tray::stop_audio(app);
+    if let Some(state) = app.try_state::<AppState>() {
+        let _ = state.engine.shutdown_and_wait();
+    }
 }
 
 fn validate_address(address: &str) -> Result<(), String> {

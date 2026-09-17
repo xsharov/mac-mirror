@@ -58,6 +58,30 @@ impl Engine {
                 }
             }
             NetworkEvent::Input(address, datagram) => self.handle_input(address, datagram).await,
+            NetworkEvent::InboundTransfer {
+                binding,
+                address,
+                writer,
+                reader,
+                admission: _admission,
+            } => {
+                self.handle_inbound_transfer(binding, address, reader, writer)
+                    .await;
+            }
+            NetworkEvent::TransferPrepared(result, transfer_id) => {
+                self.handle_transfer_prepared(transfer_id, result).await;
+            }
+            NetworkEvent::TransferProgress(progress) => self.handle_transfer_progress(progress),
+            NetworkEvent::TransferFinished(transfer_id, result) => {
+                self.handle_transfer_finished(transfer_id, result).await;
+            }
+            NetworkEvent::TransferRetry(transfer_id, generation) => {
+                self.retry_outgoing_file_transfer(transfer_id, generation)
+                    .await;
+            }
+            NetworkEvent::TransferDeadline(transfer_id, generation) => {
+                self.handle_incoming_transfer_deadline(transfer_id, generation);
+            }
             NetworkEvent::ListenerError(error) => self.set_error(error),
         }
     }
@@ -150,8 +174,18 @@ impl Engine {
                     return_handle: handle,
                     last_reliable_sequence: None,
                     pressed_buttons: HashSet::new(),
-                    layout_switch: LayoutSwitchState::default(),
+                    layout_switch: {
+                        #[cfg(target_os = "macos")]
+                        {
+                            LayoutSwitchState::default()
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            LayoutSwitchState
+                        }
+                    },
                     shortcut_state: ClipboardShortcutState::default(),
+                    deferred_file_paste: None,
                 });
                 self.snapshot.controlled_by = Some(self.peer_id_for_connection(id));
                 self.set_peer_status(id, PeerStatus::ReceivingInput, None);
@@ -162,6 +196,8 @@ impl Engine {
                         transfer_id,
                     },
                 );
+                self.start_waiting_remote_drag(self.peer_id_for_connection(id))
+                    .await;
                 self.switch_monitor(id, false);
             }
             WireMessage::Ack {
@@ -176,16 +212,22 @@ impl Engine {
                             && !control.acknowledged
                         {
                             control.acknowledged = true;
-                            true
+                            Some((
+                                control.transfer_id,
+                                std::mem::take(&mut control.pending_inputs),
+                            ))
                         } else {
-                            false
+                            None
                         }
                     } else {
-                        false
+                        None
                     };
-                    if acknowledged {
+                    if let Some((transfer_id, pending_inputs)) = acknowledged {
                         self.set_peer_status(peer_id, PeerStatus::SendingInput, None);
                         self.switch_monitor(peer_id, false);
+                        for event in pending_inputs {
+                            self.send_input(peer_id, transfer_id, event);
+                        }
                     }
                 }
             }
@@ -206,10 +248,9 @@ impl Engine {
                         .receiving
                         .as_ref()
                         .is_some_and(|r| r.device_id == id && r.transfer_id == transfer_id)
+                        && let Some(receiving) = self.receiving.take()
                     {
-                        if let Some(receiving) = self.receiving.take() {
-                            self.destroy_receiving(receiving).await;
-                        }
+                        self.destroy_receiving(receiving).await;
                     }
                 }
             }
@@ -226,13 +267,52 @@ impl Engine {
             }
             WireMessage::Clipboard {
                 session_id,
+                sequence,
                 payload,
-                ..
             } => {
                 if self.settings.clipboard_enabled && self.valid_session(id, session_id) {
-                    if let Some(clipboard) = &self.clipboard {
-                        let _ = clipboard.apply(payload);
-                    }
+                    self.apply_remote_clipboard(id, session_id, sequence, payload);
+                }
+            }
+            WireMessage::FileOffer {
+                binding,
+                trigger,
+                sequence,
+                items,
+            } => {
+                self.handle_file_offer(id, binding, trigger, sequence, items)
+                    .await
+            }
+            WireMessage::FileAccept {
+                session_id,
+                transfer_id,
+            } => {
+                if self.valid_session(id, session_id) {
+                    self.handle_file_accept(id, transfer_id).await;
+                }
+            }
+            WireMessage::FileReject {
+                session_id,
+                transfer_id,
+                reason,
+            }
+            | WireMessage::FileFailed {
+                session_id,
+                transfer_id,
+                reason,
+            } => {
+                if self.valid_session(id, session_id) {
+                    let peer_id = self.peer_id_for_connection(id);
+                    self.fail_remote_file_transfer(peer_id, transfer_id, reason);
+                }
+            }
+            WireMessage::FileCancel {
+                session_id,
+                transfer_id,
+            } => {
+                if self.valid_session(id, session_id) {
+                    let peer_id = self.peer_id_for_connection(id);
+                    self.cancel_remote_file_transfer(peer_id, transfer_id);
                 }
             }
             WireMessage::Ping { nonce } => self.send_control(id, WireMessage::Pong { nonce }),
@@ -313,6 +393,15 @@ impl Engine {
                 self.settings.clipboard_shortcuts,
             )
         }).collect::<Vec<_>>();
+        let shortcut_action = receiving.shortcut_state.take_action();
+        if shortcut_action == Some(ClipboardShortcutAction::Paste)
+            && let Some(transfer_id) = self.pending_incoming_file_clipboard()
+        {
+            if let Some(receiving) = self.receiving.as_mut() {
+                receiving.deferred_file_paste = Some(transfer_id);
+            }
+            return;
+        }
         for event in events {
             let result = self.emulation.as_ref().map(|emulation| {
                 emulation.consume(normalize_emulated_input(event).into(), receiving_handle)
@@ -331,24 +420,25 @@ impl Engine {
             self.set_error(event.err().map(|e| e.to_string()).unwrap_or_default());
             return;
         };
-        if let Some(receiving) = self.receiving.as_ref() {
-            if receiving.return_handle == handle && matches!(event, CaptureEvent::Begin) {
-                let id = receiving.device_id;
-                let transfer_id = receiving.transfer_id;
-                if let Some(connection) = self.connections.get(&id) {
-                    self.send_control(
-                        id,
-                        WireMessage::Leave {
-                            session_id: connection.session_id,
-                            transfer_id,
-                        },
-                    );
-                }
-                if let Some(receiving) = self.receiving.take() {
-                    self.destroy_receiving(receiving).await;
-                }
-                return;
+        if let Some(receiving) = self.receiving.as_ref()
+            && receiving.return_handle == handle
+            && matches!(event, CaptureEvent::Begin)
+        {
+            let id = receiving.device_id;
+            let transfer_id = receiving.transfer_id;
+            if let Some(connection) = self.connections.get(&id) {
+                self.send_control(
+                    id,
+                    WireMessage::Leave {
+                        session_id: connection.session_id,
+                        transfer_id,
+                    },
+                );
             }
+            if let Some(receiving) = self.receiving.take() {
+                self.destroy_receiving(receiving).await;
+            }
+            return;
         }
         let Some(&peer_id) = self.capture_handles.get(&handle) else {
             return;
@@ -372,12 +462,34 @@ impl Engine {
                     }
                     return;
                 };
+                if let Some(transfer_id) = self
+                    .control
+                    .as_ref()
+                    .filter(|control| control.active_peer == peer_id)
+                    .map(|control| control.transfer_id)
+                {
+                    self.send_control(
+                        peer_id,
+                        WireMessage::Enter {
+                            session_id,
+                            transfer_id,
+                            edge: self
+                                .settings
+                                .peer(peer_id)
+                                .map(|peer| peer.edge.opposite())
+                                .unwrap_or_default(),
+                            position: 0.5,
+                        },
+                    );
+                    return;
+                }
                 let transfer_id = rand::rng().random();
                 self.control = Some(ControlState {
                     active_peer: peer_id,
                     transfer_id,
                     acknowledged: false,
                     pressed_keys: HashSet::new(),
+                    pending_inputs: Vec::new(),
                 });
                 self.snapshot.active_peer = Some(peer_id);
                 self.set_peer_status(peer_id, PeerStatus::SendingInput, None);
@@ -413,7 +525,13 @@ impl Engine {
                 if active_peer != peer_id {
                     return;
                 }
+                let input = normalize_captured_input(input.into());
                 if !acknowledged {
+                    if let Some(control) = self.control.as_mut()
+                        && control.pending_inputs.len() < 256
+                    {
+                        control.pending_inputs.push(input);
+                    }
                     if let Some(connection) = self
                         .connection_key_for_peer(peer_id)
                         .and_then(|id| self.connections.get(&id))
@@ -434,19 +552,17 @@ impl Engine {
                     }
                     return;
                 }
-                let input = normalize_captured_input(input.into());
                 if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
                     key,
                     state,
                     ..
                 }) = input
+                    && let Some(control) = self.control.as_mut()
                 {
-                    if let Some(control) = self.control.as_mut() {
-                        if state == 0 {
-                            control.pressed_keys.remove(&key);
-                        } else {
-                            control.pressed_keys.insert(key);
-                        }
+                    if state == 0 {
+                        control.pressed_keys.remove(&key);
+                    } else {
+                        control.pressed_keys.insert(key);
                     }
                 }
                 self.send_input(peer_id, transfer_id, input);
@@ -487,103 +603,4 @@ impl Engine {
         }
     }
 
-    fn send_reliable_input(
-        &mut self,
-        id: DeviceId,
-        transfer_id: TransferId,
-        event: protocol::InputEvent,
-    ) {
-        let Some(session_id) = self
-            .connection_key_for_peer(id)
-            .and_then(|key| self.connections.get(&key))
-            .map(|connection| connection.session_id)
-        else {
-            return;
-        };
-        let sequence = self.next_sequence;
-        self.next_sequence = self.next_sequence.wrapping_add(1);
-        self.send_control(
-            id,
-            WireMessage::Input {
-                session_id,
-                transfer_id,
-                sequence,
-                event,
-            },
-        );
-    }
-
-    fn send_control(&self, id: DeviceId, message: WireMessage) {
-        let Some(connection_id) = self.connection_key_for_peer(id) else {
-            return;
-        };
-        let Some(connection) = self.connections.get(&connection_id) else {
-            return;
-        };
-        let low_priority = matches!(
-            &message,
-            WireMessage::Clipboard { .. } | WireMessage::Ping { .. } | WireMessage::Pong { .. }
-        );
-        match connection.control_tx.try_send(message) {
-            Ok(()) => {}
-            Err(tokio_mpsc::error::TrySendError::Full(_)) if low_priority => {}
-            Err(error) => {
-                let reason = match error {
-                    tokio_mpsc::error::TrySendError::Full(_) => "control queue is full",
-                    tokio_mpsc::error::TrySendError::Closed(_) => "control connection closed",
-                };
-                let _ = self.event_tx.try_send(NetworkEvent::Disconnected(
-                    connection_id,
-                    connection.session_id,
-                    reason.to_owned(),
-                ));
-            }
-        }
-    }
-
-    async fn install_connection(&mut self, connection: Connection) {
-        let id = connection.key_id;
-        let preferred_outbound = self.settings.device_id < connection.remote_device_id;
-        let incoming_preferred = connection.outbound == preferred_outbound;
-        let existing = self
-            .connections
-            .iter()
-            .find(|(_, existing)| existing.remote_device_id == connection.remote_device_id)
-            .map(|(existing_id, existing)| {
-                (*existing_id, existing.outbound, existing.remote_device_id)
-            });
-        let replace = match existing {
-            None => true,
-            Some((_, existing_outbound, remote_device_id)) => {
-                let existing_preferred = existing_outbound
-                    == (self.settings.device_id < remote_device_id);
-                incoming_preferred && !existing_preferred
-            }
-        };
-        if !replace {
-            return;
-        }
-        if let Some((existing_id, _, _)) = existing {
-            let existing_peer_id = self.peer_id_for_connection(existing_id);
-            if self
-                .control
-                .as_ref()
-                .is_some_and(|control| control.active_peer == existing_peer_id)
-            {
-                self.release_control().await;
-            }
-            if self
-                .receiving
-                .as_ref()
-                .is_some_and(|receiving| receiving.device_id == existing_id)
-            {
-                if let Some(receiving) = self.receiving.take() {
-                    self.destroy_receiving(receiving).await;
-                }
-            }
-            self.connections.remove(&existing_id);
-        }
-        self.connections.insert(id, connection);
-        self.set_peer_status(id, PeerStatus::Connected, None);
-    }
 }

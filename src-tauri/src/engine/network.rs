@@ -1,3 +1,4 @@
+#[allow(clippy::too_many_arguments)]
 fn make_connection(
     key_id: DeviceId,
     hello: Hello,
@@ -9,7 +10,7 @@ fn make_connection(
     outbound: bool,
 ) -> Connection {
     let (control_tx, control_rx) = tokio_mpsc::channel(CONTROL_QUEUE);
-    spawn_connection_tasks(
+    let tasks = spawn_connection_tasks(
         key_id,
         session_id,
         reader,
@@ -20,11 +21,13 @@ fn make_connection(
     Connection {
         key_id,
         remote_device_id: hello.device_id,
+        remote_device_name: hello.device_name,
         outbound,
         address,
         udp_address: SocketAddr::new(address.ip(), hello.udp_port),
         session_id,
         control_tx,
+        _tasks: tasks,
         last_seen: std::time::Instant::now(),
     }
 }
@@ -154,7 +157,7 @@ where
 fn spawn_tcp_listener(
     listener: TcpListener,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-) {
+) -> tokio::task::AbortHandle {
     let limiter = AdmissionLimiter::default();
     tokio::task::spawn_local(async move {
         loop {
@@ -185,7 +188,8 @@ fn spawn_tcp_listener(
                 .await;
             });
         }
-    });
+    })
+    .abort_handle()
 }
 
 async fn receive_initial_connection(
@@ -200,6 +204,18 @@ async fn receive_initial_connection(
         _ => return,
     };
     let hello = match first {
+        WireMessage::TransferHello { binding } => {
+            let _ = event_tx
+                .send(NetworkEvent::InboundTransfer {
+                    binding,
+                    address,
+                    writer,
+                    reader,
+                    admission,
+                })
+                .await;
+            return;
+        }
         WireMessage::Hello {
             version,
             device_id,
@@ -246,9 +262,9 @@ fn spawn_connection_tasks(
     mut writer: WriteHalf<TcpStream>,
     mut control_rx: tokio_mpsc::Receiver<WireMessage>,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-) {
+) -> ConnectionTasks {
     let read_tx = event_tx.clone();
-    tokio::task::spawn_local(async move {
+    let reader = tokio::task::spawn_local(async move {
         loop {
             match protocol::read_frame(&mut reader).await {
                 Ok(Some(message)) => {
@@ -283,7 +299,7 @@ fn spawn_connection_tasks(
             }
         }
     });
-    tokio::task::spawn_local(async move {
+    let writer = tokio::task::spawn_local(async move {
         while let Some(message) = control_rx.recv().await {
             match timeout(CONTROL_WRITE_TIMEOUT, protocol::write_frame(&mut writer, &message)).await
             {
@@ -311,12 +327,16 @@ fn spawn_connection_tasks(
             }
         }
     });
+    ConnectionTasks {
+        reader: reader.abort_handle(),
+        writer: writer.abort_handle(),
+    }
 }
 
 fn spawn_udp_receiver(
     socket: std::sync::Arc<UdpSocket>,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-) {
+) -> tokio::task::AbortHandle {
     tokio::task::spawn_local(async move {
         let mut buffer = [0_u8; protocol::MAX_DATAGRAM_SIZE];
         loop {
@@ -327,27 +347,53 @@ fn spawn_udp_receiver(
                 let _ = event_tx.send(NetworkEvent::Input(address, datagram)).await;
             }
         }
-    });
+    })
+    .abort_handle()
 }
 
 fn spawn_udp_sender(
     socket: std::sync::Arc<UdpSocket>,
-) -> tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)> {
+) -> (
+    tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)>,
+    tokio::task::AbortHandle,
+) {
     let (tx, mut rx) = tokio_mpsc::unbounded_channel::<(
         SocketAddr,
         protocol::EncodedInputDatagram,
     )>();
-    tokio::task::spawn_local(async move {
+    let task = tokio::task::spawn_local(async move {
         while let Some((address, datagram)) = rx.recv().await {
             if let Err(error) = socket.send_to(datagram.as_ref(), address).await {
                 log::warn!("input send failed: {error}");
             }
         }
     });
-    tx
+    (tx, task.abort_handle())
 }
 
 #[cfg(test)]
 mod network_limit_tests {
     include!("network_limit_tests.rs");
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropping_connection_tasks_aborts_both_halves() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let reader = tokio::task::spawn_local(std::future::pending::<()>());
+                let writer = tokio::task::spawn_local(std::future::pending::<()>());
+                let tasks = ConnectionTasks {
+                    reader: reader.abort_handle(),
+                    writer: writer.abort_handle(),
+                };
+                drop(tasks);
+                assert!(reader.await.unwrap_err().is_cancelled());
+                assert!(writer.await.unwrap_err().is_cancelled());
+            })
+            .await;
+    }
 }

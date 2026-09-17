@@ -14,6 +14,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub enum ClipboardCommand {
     SetEnabled(bool),
     Apply(ClipboardPayload),
+    ReadCurrent(Sender<Option<ClipboardPayload>>),
     Shutdown,
 }
 
@@ -73,6 +74,14 @@ impl ClipboardService {
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(ClipboardError::WorkerStopped),
         }
+    }
+
+    pub fn read_current(&self) -> Result<Option<ClipboardPayload>, ClipboardError> {
+        let (reply_tx, reply_rx) = bounded(1);
+        self.send(ClipboardCommand::ReadCurrent(reply_tx))?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|_| ClipboardError::WorkerStopped)
     }
 
     fn send(&self, command: ClipboardCommand) -> Result<(), ClipboardError> {
@@ -179,6 +188,10 @@ fn handle_command(
                     Err(error) => log::warn!("failed to apply remote clipboard: {error}"),
                 }
             }
+            true
+        }
+        ClipboardCommand::ReadCurrent(reply) => {
+            let _ = reply.send(read_payload(clipboard));
             true
         }
         ClipboardCommand::Shutdown => false,
