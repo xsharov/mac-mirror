@@ -23,8 +23,8 @@ fn spawn_outgoing_file_transfer(
     address: SocketAddr,
     cancellation: CancellationToken,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-) {
-    tokio::task::spawn_local(async move {
+) -> Result<(), String> {
+    crate::file_tasks::spawn(async move {
         let transfer_id = prepared.binding().transfer_id;
         let binding = prepared.binding().clone();
         let progress_tx = event_tx.clone();
@@ -66,7 +66,7 @@ fn spawn_outgoing_file_transfer(
         let _ = event_tx
             .send(NetworkEvent::TransferFinished(transfer_id, result))
             .await;
-    });
+    })
 }
 
 fn spawn_incoming_file_transfer(
@@ -77,8 +77,8 @@ fn spawn_incoming_file_transfer(
     mut writer: WriteHalf<TcpStream>,
     cancellation: CancellationToken,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-) {
-    tokio::task::spawn_local(async move {
+) -> Result<(), String> {
+    crate::file_tasks::spawn(async move {
         let transfer_id = binding.transfer_id;
         let progress_tx = event_tx.clone();
         let reporter = move |progress| {
@@ -99,7 +99,7 @@ fn spawn_incoming_file_transfer(
         let _ = event_tx
             .send(NetworkEvent::TransferFinished(transfer_id, result))
             .await;
-    });
+    })
 }
 
 fn schedule_partial_cleanup(
@@ -107,14 +107,16 @@ fn schedule_partial_cleanup(
     transfer_id: FileTransferId,
     offered: Vec<crate::file_transfer::OfferedRoot>,
 ) {
-    tokio::task::spawn_local(async move {
+    if let Err(error) = crate::file_tasks::spawn(async move {
         crate::file_transfer::cleanup::remove_transfer_partials(
             &destination,
             transfer_id,
             Some(&offered),
         )
         .await;
-    });
+    }) {
+        log::error!("could not schedule partial file cleanup: {error}");
+    }
 }
 
 fn offered_receive_roots(

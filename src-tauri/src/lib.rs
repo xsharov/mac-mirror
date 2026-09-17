@@ -2,8 +2,10 @@ mod audio;
 mod audio_commands;
 mod clipboard;
 mod config;
+mod diagnostics;
 mod engine;
 mod file_bridge;
+mod file_tasks;
 mod file_transfer;
 mod model;
 mod monitor;
@@ -71,8 +73,11 @@ fn enabled_by_default() -> bool {
 }
 
 #[tauri::command]
-fn get_snapshot(state: tauri::State<'_, AppState>) -> Result<EngineSnapshot, String> {
-    state.engine.request(engine::EngineCommand::GetSnapshot)
+async fn get_snapshot(state: tauri::State<'_, AppState>) -> Result<EngineSnapshot, String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.request(engine::EngineCommand::GetSnapshot))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -246,6 +251,9 @@ pub fn run() {
     let app = builder
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            diagnostics::get_input_diagnostics,
+            diagnostics::save_input_diagnostics,
+            diagnostics::open_input_diagnostics_folder,
             add_peer,
             update_peer,
             remove_peer,
@@ -277,6 +285,9 @@ pub fn run() {
             audio_commands::send_media_command
         ])
         .setup(|app| {
+            if let Ok(directory) = app.path().app_log_dir() {
+                diagnostics::initialize(directory);
+            }
             let store = config::ConfigStore::at_default_location().expect("configuration path");
             let settings = store.load_or_create().expect("configuration");
             let engine = EngineHandle::start(store, settings).expect("input engine");

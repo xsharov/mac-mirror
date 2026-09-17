@@ -12,7 +12,7 @@ enum CaptureRequest {
 struct CaptureService {
     request_tx: tokio_mpsc::UnboundedSender<CaptureRequest>,
     event_rx: tokio_mpsc::UnboundedReceiver<
-        Result<(CaptureHandle, CaptureEvent), input_capture::CaptureError>,
+        Queued<Result<(CaptureHandle, CaptureEvent), input_capture::CaptureError>>,
     >,
 }
 
@@ -63,7 +63,12 @@ impl CaptureService {
                     }
                     event = capture.next() => {
                         let Some(event) = event else { break; };
-                        if event_tx.send(event).is_err() { break; }
+                        diagnostics::count(Counter::Captured);
+                        diagnostics::pending(Gauge::Capture, 1);
+                        if event_tx.send(Queued::new(event)).is_err() {
+                            diagnostics::pending(Gauge::Capture, -1);
+                            break;
+                        }
                     }
                 }
             }
@@ -121,13 +126,16 @@ impl CaptureService {
     async fn next(
         &mut self,
     ) -> Option<Result<(CaptureHandle, CaptureEvent), input_capture::CaptureError>> {
-        self.event_rx.recv().await
+        let queued = self.event_rx.recv().await?;
+        diagnostics::pending(Gauge::Capture, -1);
+        diagnostics::elapsed(Timing::CaptureQueue, queued.at.elapsed());
+        Some(queued.value)
     }
 }
 
 enum EmulationRequest {
     Create(EmulationHandle, oneshot::Sender<Result<(), String>>),
-    Consume(input_event::Event, EmulationHandle),
+    Consume(input_event::Event, EmulationHandle, std::time::Instant),
     Destroy(EmulationHandle, oneshot::Sender<()>),
 }
 
@@ -152,6 +160,7 @@ impl EmulationService {
                 let request = tokio::select! {
                     biased;
                     reply = terminate_rx.recv() => {
+                        diagnostics::gauge(Gauge::Emulation, 0);
                         #[cfg(target_os = "macos")]
                         pointer.release();
                         emulation.terminate().await;
@@ -176,7 +185,10 @@ impl EmulationService {
                         }
                         let _ = reply.send(Ok(()));
                     }
-                    EmulationRequest::Consume(event, handle) => {
+                    EmulationRequest::Consume(event, handle, queued_at) => {
+                        diagnostics::pending(Gauge::Emulation, -1);
+                        diagnostics::elapsed(Timing::EmulationQueue, queued_at.elapsed());
+                        let span = Span::new(Timing::EmulationCall);
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
                         }
@@ -188,18 +200,25 @@ impl EmulationService {
                             })
                         );
                         #[cfg(target_os = "macos")]
-                        let handled = match pointer.consume(event) {
-                            Ok(handled) => handled,
+                        let (handled, mut failed) = match pointer.consume(event) {
+                            Ok(handled) => (handled, false),
                             Err(error) => {
+                                diagnostics::count(Counter::EmulationErrors);
                                 log::error!("mouse emulation failed: {error}");
-                                true
+                                (true, true)
                             }
                         };
                         #[cfg(not(target_os = "macos"))]
-                        let handled = false;
+                        let (handled, mut failed) = (false, false);
                         if !handled && let Err(error) = emulation.consume(event, handle).await {
+                            failed = true;
+                            diagnostics::count(Counter::EmulationErrors);
                             log::error!("input emulation failed: {error}");
                         }
+                        if !failed {
+                            diagnostics::count(Counter::EmulationApplied);
+                        }
+                        drop(span);
                         if key_down {
                             tokio::task::yield_now().await;
                         }
@@ -231,9 +250,18 @@ impl EmulationService {
     }
 
     fn consume(&self, event: input_event::Event, handle: EmulationHandle) -> Result<(), String> {
+        diagnostics::count(Counter::EmulationQueued);
+        diagnostics::pending(Gauge::Emulation, 1);
         self.request_tx
-            .send(EmulationRequest::Consume(event, handle))
-            .map_err(|_| "input emulation stopped".to_owned())
+            .send(EmulationRequest::Consume(
+                event,
+                handle,
+                std::time::Instant::now(),
+            ))
+            .map_err(|_| {
+                diagnostics::pending(Gauge::Emulation, -1);
+                "input emulation stopped".to_owned()
+            })
     }
 
     async fn destroy(&self, handle: EmulationHandle) {

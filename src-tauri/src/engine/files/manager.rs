@@ -417,7 +417,7 @@ impl Engine {
         };
         let event_tx = self.event_tx.clone();
         let progress_tx = event_tx.clone();
-        tokio::task::spawn_local(async move {
+        if let Err(error) = crate::file_tasks::spawn(async move {
             let transfer_id = binding.transfer_id;
             let reporter = move |progress| {
                 let _ = progress_tx.try_send(NetworkEvent::TransferProgress(progress));
@@ -429,7 +429,10 @@ impl Engine {
             let _ = event_tx
                 .send(NetworkEvent::TransferPrepared(result, transfer_id))
                 .await;
-        });
+        }) {
+            self.notify_file_failure(transfer_id, &error);
+            self.fail_file_transfer(transfer_id, error);
+        }
     }
 
     async fn start_waiting_remote_drag(&mut self, peer_id: DeviceId) {

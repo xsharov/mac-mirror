@@ -119,13 +119,16 @@ impl Engine {
             transfer.snapshot.error.clear();
             Some((prepared, transfer.cancellation.clone()))
         });
-        if let Some((prepared, cancellation)) = task {
-            spawn_outgoing_file_transfer(
+        if let Some((prepared, cancellation)) = task
+            && let Err(error) = spawn_outgoing_file_transfer(
                 prepared,
                 address,
                 cancellation,
                 self.event_tx.clone(),
-            );
+            )
+        {
+            self.notify_file_failure(transfer_id, &error);
+            self.fail_file_transfer(transfer_id, error);
         }
     }
 

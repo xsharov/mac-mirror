@@ -2,6 +2,9 @@
 mod clipboard_poll;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(all(test, not(target_os = "macos")))]
+#[path = "macos/test_support.rs"]
+mod macos_state_tests;
 #[cfg(windows)]
 mod windows;
 

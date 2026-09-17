@@ -6,6 +6,10 @@ impl Engine {
     ) -> Self {
         let snapshot = EngineSnapshot::starting(settings.clone());
         let (event_tx, event_rx) = tokio_mpsc::channel(INPUT_QUEUE);
+        let watched_queue = event_tx.clone();
+        diagnostics::observe_queue(Gauge::Network, move || {
+            watched_queue.max_capacity() - watched_queue.capacity()
+        });
         let clipboard = ClipboardService::start(settings.clipboard_enabled).ok();
         let monitor_tx = start_monitor_worker();
         let mut engine = Self {
@@ -39,6 +43,14 @@ impl Engine {
         };
         engine.initialize_platform().await;
         engine.start_network().await;
+        diagnostics::event(
+            "engine.ready",
+            serde_json::json!({
+                "linear_mouse_movement":engine.settings.linear_mouse_movement,
+                "clipboard_enabled":engine.settings.clipboard_enabled,
+                "capture_ready":engine.capture.is_some(), "emulation_ready":engine.emulation.is_some(),
+            }),
+        );
         engine
     }
 
@@ -73,6 +85,12 @@ impl Engine {
             }
         }
         if capture_started {
+            if self.snapshot.last_error.as_deref()
+                == Some("input capture stopped; retrying the capture service")
+            {
+                self.snapshot.last_error = None;
+            }
+            diagnostics::event("capture.ready", serde_json::json!({}));
             self.rebuild_capture_barriers().await;
         }
     }
@@ -114,6 +132,17 @@ impl Engine {
     }
 
     async fn run(&mut self) {
+        let runtime_probe = tokio::task::spawn_local(async {
+            let mut probe = interval(Duration::from_millis(10));
+            probe.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                let scheduled = probe.tick().await;
+                diagnostics::elapsed(
+                    Timing::RuntimeLate,
+                    tokio::time::Instant::now().saturating_duration_since(scheduled),
+                );
+            }
+        });
         let mut command_tick = interval(Duration::from_millis(30));
         command_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut heartbeat = interval(HEARTBEAT_INTERVAL);
@@ -123,21 +152,43 @@ impl Engine {
         loop {
             tokio::select! {
                 event = self.event_rx.recv() => {
+                    let _span = Span::new(Timing::EngineNetwork);
                     if let Some(event) = event { self.handle_network(event).await; }
                 }
                 capture_event = next_capture(&mut self.capture) => {
-                    if let Some(event) = capture_event { self.handle_capture(event).await; }
+                    let _span = Span::new(Timing::EngineCapture);
+                    match capture_event {
+                        Some(event) => self.handle_capture(event).await,
+                        None => {
+                            diagnostics::event("capture.ended", serde_json::json!({}));
+                            self.capture.take();
+                            self.snapshot.capture_ready = false;
+                            diagnostics::gauge(Gauge::Capture, 0);
+                            self.release_control().await;
+                            if let Some(receiving) = self.receiving.take() {
+                                if let Some(connection) = self.connections.get(&receiving.device_id) {
+                                    self.send_control(receiving.device_id, WireMessage::Leave {
+                                        session_id: connection.session_id,
+                                        transfer_id: receiving.transfer_id,
+                                    });
+                                }
+                                self.destroy_receiving(receiving).await;
+                            }
+                            self.set_error("input capture stopped; retrying the capture service".to_owned());
+                        }
+                    }
                 }
                 _ = command_tick.tick() => {
-                    self.drain_commands().await;
-                    self.drain_clipboard().await;
-                    self.drain_file_bridge().await;
+                    { let _span = Span::new(Timing::Commands); self.drain_commands().await; }
+                    { let _span = Span::new(Timing::Clipboard); self.drain_clipboard().await; }
+                    { let _span = Span::new(Timing::FileBridge); self.drain_file_bridge().await; }
                     if self.shutting_down { break; }
                 }
-                _ = heartbeat.tick() => self.heartbeat().await,
-                _ = platform_retry.tick() => self.initialize_platform().await,
+                _ = heartbeat.tick() => { let _span = Span::new(Timing::Heartbeat); self.heartbeat().await; }
+                _ = platform_retry.tick() => { let _span = Span::new(Timing::Platform); self.initialize_platform().await; }
             }
         }
+        runtime_probe.abort();
         self.release_control().await;
         if let Some(receiving) = self.receiving.take() {
             self.destroy_receiving(receiving).await;

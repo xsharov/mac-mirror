@@ -1,6 +1,7 @@
 mod clipboard;
 mod native;
 mod state;
+mod types;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,66 +16,9 @@ use tauri::AppHandle;
 use self::state::BridgeCore;
 use super::ClipboardGeneration;
 
+pub use types::*;
+
 static NEXT_BRIDGE_ID: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DragItem {
-    pub promise_id: String,
-    pub display_name: String,
-    pub content_type: String,
-    pub is_directory: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DragOffer {
-    pub drag_id: String,
-    pub items: Vec<DragItem>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PromiseDestination {
-    pub promise_id: String,
-    pub destination_url: String,
-    pub destination_path: PathBuf,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClipboardSnapshot {
-    pub generation: ClipboardGeneration,
-    pub paths: Vec<PathBuf>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragOperation {
-    None,
-    Copy,
-    Move,
-    Link,
-    Other,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MacFileBridgeEvent {
-    Started {
-        drag_id: String,
-    },
-    Dropped {
-        drag_id: String,
-        destinations: Vec<PromiseDestination>,
-    },
-    Cancelled {
-        drag_id: String,
-    },
-    Ended {
-        drag_id: String,
-        operation: DragOperation,
-    },
-    Failed {
-        drag_id: String,
-        promise_id: Option<String>,
-        error: String,
-    },
-}
 
 #[derive(Clone)]
 pub struct MacFileBridge {
@@ -138,12 +82,28 @@ impl MacFileBridge {
         let core = Arc::clone(&self.core);
         let native_drag_id = drag_id.clone();
         let app = self.app.clone();
+        let scheduled_at = std::time::Instant::now();
+        core.note_start_stage(&drag_id, "mac.drag_scheduled");
+        crate::diagnostics::event(
+            "mac.drag_scheduled",
+            serde_json::json!({
+                "drag_id": drag_id,
+                "items": offer.items.len(),
+            }),
+        );
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
             let failure_core = Arc::clone(&core);
             let result = app
                 .run_on_main_thread(move || {
                     autoreleasepool(|_| {
+                        crate::diagnostics::event(
+                            "mac.drag_dispatch",
+                            serde_json::json!({
+                                "drag_id": native_drag_id,
+                                "delay_ms": scheduled_at.elapsed().as_millis(),
+                            }),
+                        );
                         let result = MainThreadMarker::new()
                             .ok_or_else(|| {
                                 "macOS main-thread dispatch ran off the main thread".to_owned()
@@ -175,6 +135,13 @@ impl MacFileBridge {
                                 }
                             });
                         if let Err(error) = result {
+                            crate::diagnostics::event(
+                                "mac.drag_start_failed",
+                                serde_json::json!({
+                                    "drag_id": native_drag_id,
+                                    "reason_category": "native_start_failed",
+                                }),
+                            );
                             native::discard_drag(bridge_id, &native_drag_id);
                             core.abort_start(&native_drag_id, error);
                         }
@@ -186,10 +153,14 @@ impl MacFileBridge {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            if failure_core.can_start(&drag_id) {
-                let _ = failure_core.fail_drag(
-                    &drag_id,
-                    "macOS did not start the native drag session".to_owned(),
+            if let Some(stage) = failure_core.expire_start(&drag_id) {
+                crate::diagnostics::event(
+                    "mac.drag_timeout",
+                    serde_json::json!({
+                        "drag_id": drag_id,
+                        "last_stage": stage,
+                        "delay_ms": scheduled_at.elapsed().as_millis(),
+                    }),
                 );
                 let _ = app.run_on_main_thread(move || {
                     native::cancel_drag(bridge_id, &drag_id);

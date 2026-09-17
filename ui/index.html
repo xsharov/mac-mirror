@@ -252,6 +252,16 @@
             <div class="permission-list" id="permissionList"></div>
             <button class="button button-secondary button-full" id="requestPermissionsButton" type="button">Open permission settings</button>
           </article>
+          <article class="setup-card diagnostics-card">
+            <div class="card-heading"><div><h2>Input diagnostics</h2><p id="diagnosticsVersion">Checking diagnostics…</p></div></div>
+            <p class="diagnostics-note">Timing, queue sizes, and drag stages are recorded automatically. Clipboard contents, keystrokes, and file names are not recorded.</p>
+            <dl class="diagnostics-grid" id="diagnosticsMetrics"></dl>
+            <div class="diagnostics-actions">
+              <button class="button button-primary" id="saveDiagnosticsButton" type="button">Save report</button>
+              <button class="button button-secondary" id="openDiagnosticsButton" type="button">Open logs folder</button>
+            </div>
+            <p class="diagnostics-path" id="diagnosticsPath" aria-live="polite"></p>
+          </article>
         </div>
       </section>
     </main>
@@ -274,5 +284,6 @@
   <script src="./app.js" defer></script>
   <script src="./startup.js" defer></script>
   <script src="./audio.js" defer></script>
+  <script src="./diagnostics.js" defer></script>
 </body>
 </html>

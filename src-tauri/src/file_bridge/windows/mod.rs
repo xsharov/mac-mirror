@@ -365,6 +365,10 @@ impl Worker {
     }
 
     fn arm_drag_release_latch(&mut self, transfer_id: String) -> Result<(), String> {
+        crate::diagnostics::event(
+            "win.release_latch_armed",
+            serde_json::json!({"transfer_id":transfer_id, "left_button_down":left_button_is_down()}),
+        );
         self.drag_release_latch.arm(transfer_id, Instant::now());
         if let Err(error) = self.host.start_drag_release_polling() {
             self.drag_release_latch.clear();
@@ -386,12 +390,23 @@ impl Worker {
             .poll(Instant::now(), left_button_is_down())
         {
             DragReleasePoll::Released(transfer_id) => {
+                crate::diagnostics::event(
+                    "win.drag_button_released",
+                    serde_json::json!({"transfer_id":transfer_id}),
+                );
                 self.host.stop_drag_release_polling();
                 let _ = self
                     .event_tx
                     .send(WindowsFileEvent::DragButtonReleased { transfer_id });
             }
-            DragReleasePoll::TimedOut | DragReleasePoll::Idle => {
+            DragReleasePoll::TimedOut => {
+                crate::diagnostics::event(
+                    "win.release_latch_timeout",
+                    serde_json::json!({"left_button_down":left_button_is_down()}),
+                );
+                self.host.stop_drag_release_polling();
+            }
+            DragReleasePoll::Idle => {
                 self.host.stop_drag_release_polling();
             }
             DragReleasePoll::Waiting => {}

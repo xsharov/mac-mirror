@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
 use crossbeam_channel::Sender;
 use windows::{
@@ -414,18 +414,30 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
         _point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let started = Instant::now();
+        crate::diagnostics::event(
+            "win.drag_enter",
+            serde_json::json!({"edge": format!("{:?}", self.edge)}),
+        );
         EdgeDropTarget::no_effect(effect);
         let Some(data_object) = data_object.as_ref() else {
             return Ok(());
         };
         let paths = match paths_from_data_object(data_object) {
             Ok(Some(paths)) if !paths.is_empty() => paths,
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                crate::diagnostics::event("win.drag_no_files", serde_json::json!({}));
+                return Ok(());
+            }
             Err(message) => {
                 self.failure("read drag data", message);
                 return Ok(());
             }
         };
+        crate::diagnostics::event(
+            "win.drag_paths_ready",
+            serde_json::json!({"path_count": paths.len(), "elapsed_ms": started.elapsed().as_millis()}),
+        );
         if let Err(message) = self.handoff.request(self.edge, paths) {
             self.failure("cancel local drag", message);
         }
@@ -443,6 +455,10 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
+        crate::diagnostics::event(
+            "win.drag_leave",
+            serde_json::json!({"edge": format!("{:?}", self.edge)}),
+        );
         Ok(())
     }
 

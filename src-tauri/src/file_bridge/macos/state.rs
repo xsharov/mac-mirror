@@ -113,11 +113,56 @@ mod tests {
         core.started(&offer.drag_id);
         core.started(&offer.drag_id);
         assert!(!core.can_start(&offer.drag_id));
+        assert_eq!(core.expire_start(&offer.drag_id), None);
         assert!(matches!(
             event_rx.try_recv().unwrap(),
             MacFileBridgeEvent::Started { .. }
         ));
         assert!(event_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn start_timeout_reports_dispatch_stage_and_releases_reservation() {
+        let (event_tx, event_rx) = unbounded();
+        let core = BridgeCore::new(event_tx);
+        let offer = offer();
+        let pending = core.reserve(&offer).unwrap();
+        core.note_start_stage(&offer.drag_id, "mac.drag_source_down");
+
+        assert_eq!(
+            core.expire_start(&offer.drag_id),
+            Some("mac.drag_source_down")
+        );
+        assert!(!core.contains_drag(&offer.drag_id));
+        assert!(
+            pending[0]
+                .completion_rx
+                .recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("mac.drag_source_down")
+        );
+        assert!(
+            matches!(event_rx.try_recv().unwrap(), MacFileBridgeEvent::Failed { error, .. }
+            if error.contains("mac.drag_source_down"))
+        );
+
+        core.started(&offer.drag_id);
+        assert!(event_rx.try_recv().is_err());
+        assert_eq!(core.expire_start(&offer.drag_id), None);
+        assert!(core.reserve(&offer).is_ok());
+    }
+
+    #[test]
+    fn cancelled_start_does_not_emit_a_second_timeout_failure() {
+        let (event_tx, event_rx) = unbounded();
+        let core = BridgeCore::new(event_tx);
+        let offer = offer();
+        let _pending = core.reserve(&offer).unwrap();
+        core.fail_drag(&offer.drag_id, "cancelled".to_owned())
+            .unwrap();
+        assert_eq!(core.expire_start(&offer.drag_id), None);
+        assert_eq!(event_rx.try_iter().count(), 1);
     }
 }
 
@@ -133,6 +178,7 @@ struct CoreDrag {
     dropped_emitted: bool,
     started: bool,
     ended: bool,
+    start_stage: &'static str,
 }
 
 struct CorePromise {
@@ -197,6 +243,7 @@ impl BridgeCore {
                 dropped_emitted: false,
                 started: false,
                 ended: false,
+                start_stage: "mac.drag_reserved",
             },
         );
         Ok(prepared)
@@ -232,6 +279,45 @@ impl BridgeCore {
                             .all(|promise| !promise.completion_sent)
                 })
         })
+    }
+
+    pub(super) fn note_start_stage(&self, drag_id: &str, stage: &'static str) {
+        if let Ok(mut state) = self.state.lock()
+            && let Some(drag) = state.drags.get_mut(drag_id)
+            && !drag.started
+            && !drag.ended
+        {
+            drag.start_stage = stage;
+        }
+    }
+
+    pub(super) fn expire_start(&self, drag_id: &str) -> Option<&'static str> {
+        let mut state = self.state.lock().ok()?;
+        if state.active_session.as_deref() != Some(drag_id)
+            || state
+                .drags
+                .get(drag_id)
+                .is_none_or(|drag| drag.started || drag.ended)
+        {
+            return None;
+        }
+        let mut drag = state.drags.remove(drag_id)?;
+        state.active_session = None;
+        let stage = drag.start_stage;
+        let error = format!("macOS did not start the native drag session (last stage: {stage})");
+        for promise in drag.promises.values_mut() {
+            if !promise.completion_sent {
+                let _ = promise.completion_tx.send(Err(error.clone()));
+                promise.completion_sent = true;
+            }
+        }
+        drop(state);
+        let _ = self.event_tx.send(MacFileBridgeEvent::Failed {
+            drag_id: drag_id.to_owned(),
+            promise_id: None,
+            error,
+        });
+        Some(stage)
     }
 
     pub(super) fn register_destination(

@@ -34,9 +34,17 @@ use super::*;
 fn handoff_waits_for_source_capture_release_and_publishes_once() {
     let (event_tx, event_rx) = unbounded();
     let handoff = pending_handoff(event_tx);
-    handoff.poll_at(Instant::now(), |_| Ok(false));
+    handoff.poll_at(
+        Instant::now(),
+        |_| Ok(SourceCaptureState::Captured),
+        |_| Ok(()),
+    );
     assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
-    handoff.poll_at(Instant::now(), |_| Ok(true));
+    handoff.poll_at(
+        Instant::now(),
+        |_| Ok(SourceCaptureState::Released),
+        |_| panic!("cancel after release"),
+    );
     assert!(matches!(
         event_rx.try_recv().unwrap(),
         WindowsFileEvent::DragStart {
@@ -48,7 +56,11 @@ fn handoff_waits_for_source_capture_release_and_publishes_once() {
         event_rx.try_recv().unwrap(),
         WindowsFileEvent::DragCancelled { edge: Edge::Right }
     );
-    handoff.poll_at(Instant::now(), |_| panic!("completed handoff polled again"));
+    handoff.poll_at(
+        Instant::now(),
+        |_| panic!("completed handoff polled again"),
+        |_| panic!("cancel after completion"),
+    );
     assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
 }
 
@@ -56,7 +68,11 @@ fn handoff_waits_for_source_capture_release_and_publishes_once() {
 fn unacknowledged_cancellation_fails_without_starting_remote_drag() {
     let (event_tx, event_rx) = unbounded();
     let handoff = pending_handoff(event_tx);
-    handoff.poll_at(Instant::now() + CANCEL_TIMEOUT, |_| Ok(false));
+    handoff.poll_at(
+        Instant::now() + CANCEL_TIMEOUT,
+        |_| Ok(SourceCaptureState::Captured),
+        |_| panic!("cancel after timeout"),
+    );
     assert!(matches!(
         event_rx.try_recv().unwrap(),
         WindowsFileEvent::Failure {
@@ -64,6 +80,64 @@ fn unacknowledged_cancellation_fails_without_starting_remote_drag() {
             edge: Some(Edge::Right),
             ..
         }
+    ));
+    assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
+    assert!(handoff.pending.borrow().is_none());
+}
+
+#[test]
+fn cancellation_retries_are_bounded_and_only_target_the_original_capture() {
+    let (event_tx, event_rx) = unbounded();
+    let handoff = pending_handoff(event_tx);
+    let now = Instant::now();
+    let attempts = Cell::new(0);
+    let cancel = |_| {
+        attempts.set(attempts.get() + 1);
+        Ok(())
+    };
+    assert_eq!(handoff.pending.borrow().as_ref().unwrap().attempts, 0);
+    handoff.poll_at(now, |_| Ok(SourceCaptureState::Captured), cancel);
+    handoff.poll_at(
+        now + Duration::from_millis(16),
+        |_| Ok(SourceCaptureState::Captured),
+        cancel,
+    );
+    assert_eq!(attempts.get(), 1);
+    handoff.poll_at(
+        now + CANCEL_RETRY_INTERVAL,
+        |_| Ok(SourceCaptureState::Captured),
+        cancel,
+    );
+    assert_eq!(attempts.get(), 2);
+    handoff.poll_at(
+        now + CANCEL_TIMEOUT,
+        |_| Ok(SourceCaptureState::Captured),
+        cancel,
+    );
+    assert_eq!(attempts.get(), 2);
+    assert!(matches!(
+        event_rx.try_recv().unwrap(),
+        WindowsFileEvent::Failure { .. }
+    ));
+    assert!(handoff.pending.borrow().is_none());
+}
+
+#[test]
+fn capture_transfer_does_not_confirm_cancellation_or_target_the_new_window() {
+    let (event_tx, event_rx) = unbounded();
+    let handoff = pending_handoff(event_tx);
+    handoff.poll_at(
+        Instant::now(),
+        |_| {
+            Ok(SourceCaptureState::Transferred(HWND(
+                std::ptr::dangling_mut(),
+            )))
+        },
+        |_| panic!("Escape must not be sent to transferred capture"),
+    );
+    assert!(matches!(
+        event_rx.try_recv().unwrap(),
+        WindowsFileEvent::Failure { .. }
     ));
     assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
     assert!(handoff.pending.borrow().is_none());
@@ -79,6 +153,8 @@ fn pending_handoff(event_tx: Sender<WindowsFileEvent>) -> DragHandoff {
         edge: Edge::Right,
         paths: vec![PathBuf::from(r"C:\source.bin")],
         deadline: Instant::now() + CANCEL_TIMEOUT,
+        next_attempt: Instant::now(),
+        attempts: 0,
     }));
     handoff
 }

@@ -57,7 +57,10 @@ impl Engine {
                     self.disconnect(id, error).await;
                 }
             }
-            NetworkEvent::Input(address, datagram) => self.handle_input(address, datagram).await,
+            NetworkEvent::Input(address, datagram, queued_at) => {
+                diagnostics::elapsed(Timing::NetworkQueue, queued_at.elapsed());
+                self.handle_input(address, datagram).await;
+            }
             NetworkEvent::InboundTransfer {
                 binding,
                 address,
@@ -173,6 +176,7 @@ impl Engine {
                     transfer_id,
                     return_handle: handle,
                     last_reliable_sequence: None,
+                    last_udp_sequence: None,
                     pressed_buttons: HashSet::new(),
                     layout_switch: {
                         #[cfg(target_os = "macos")]
@@ -323,16 +327,19 @@ impl Engine {
 
     async fn handle_input(&mut self, address: SocketAddr, datagram: InputDatagram) {
         let Some(receiving) = self.receiving.as_ref() else {
+            diagnostics::count(Counter::UdpRejected);
             return;
         };
         let receiving_id = receiving.device_id;
         if receiving.transfer_id != datagram.transfer_id {
+            diagnostics::count(Counter::UdpRejected);
             return;
         }
         let Some(connection) = self.connections.get(&receiving_id) else {
             return;
         };
         if connection.session_id != datagram.session_id || connection.address.ip() != address.ip() {
+            diagnostics::count(Counter::UdpRejected);
             return;
         }
         self.consume_input(
@@ -360,6 +367,7 @@ impl Engine {
             return;
         }
         if reliable {
+            diagnostics::count(Counter::ReliableReceived);
             if receiving
                 .last_reliable_sequence
                 .is_some_and(|last| sequence <= last)
@@ -367,13 +375,24 @@ impl Engine {
                 return;
             }
             receiving.last_reliable_sequence = Some(sequence);
+        } else {
+            if let Some(previous) = receiving.last_udp_sequence {
+                if sequence <= previous {
+                    diagnostics::count(Counter::UdpOutOfOrder);
+                } else if sequence > previous.saturating_add(1) {
+                    diagnostics::count(Counter::UdpSequenceJumps);
+                }
+            }
+            receiving.last_udp_sequence = Some(
+                receiving
+                    .last_udp_sequence
+                    .map_or(sequence, |previous| previous.max(sequence)),
+            );
         }
         let receiving_handle = receiving.return_handle;
         if let protocol::InputEvent::Pointer(protocol::PointerEvent::Button {
-                button,
-                state,
-                ..
-            }) = event
+            button, state, ..
+        }) = event
         {
             if state == 0 {
                 receiving.pressed_buttons.remove(&button);
@@ -386,13 +405,16 @@ impl Engine {
             event,
             self.settings.windows_layout_switch,
         );
-        let events = layout_events.into_iter().flat_map(|event| {
-            translate_clipboard_shortcut(
-                &mut receiving.shortcut_state,
-                event,
-                self.settings.clipboard_shortcuts,
-            )
-        }).collect::<Vec<_>>();
+        let events = layout_events
+            .into_iter()
+            .flat_map(|event| {
+                translate_clipboard_shortcut(
+                    &mut receiving.shortcut_state,
+                    event,
+                    self.settings.clipboard_shortcuts,
+                )
+            })
+            .collect::<Vec<_>>();
         let shortcut_action = receiving.shortcut_state.take_action();
         if shortcut_action == Some(ClipboardShortcutAction::Paste)
             && let Some(transfer_id) = self.pending_incoming_file_clipboard()
@@ -445,6 +467,7 @@ impl Engine {
         };
         match event {
             CaptureEvent::Begin => {
+                diagnostics::event("input.capture_begin", serde_json::json!({"handle":handle}));
                 if self
                     .control
                     .as_ref()
@@ -509,10 +532,8 @@ impl Engine {
                 );
             }
             CaptureEvent::Input(input) => {
-                let Some((active_peer, transfer_id, acknowledged)) = self
-                    .control
-                    .as_ref()
-                    .map(|control| {
+                let Some((active_peer, transfer_id, acknowledged)) =
+                    self.control.as_ref().map(|control| {
                         (
                             control.active_peer,
                             control.transfer_id,
@@ -570,12 +591,7 @@ impl Engine {
         }
     }
 
-    fn send_input(
-        &mut self,
-        id: DeviceId,
-        transfer_id: TransferId,
-        event: protocol::InputEvent,
-    ) {
+    fn send_input(&mut self, id: DeviceId, transfer_id: TransferId, event: protocol::InputEvent) {
         if matches!(event, protocol::InputEvent::Keyboard(_))
             || matches!(
                 event,
@@ -599,8 +615,12 @@ impl Engine {
         };
         let datagram = InputDatagram::new(session_id, transfer_id, sequence, event);
         if let Ok(bytes) = protocol::encode_datagram(&datagram) {
-            let _ = sender.send((udp_address, bytes));
+            diagnostics::count(Counter::UdpQueued);
+            diagnostics::pending(Gauge::UdpSend, 1);
+            if sender.send(Queued::new((udp_address, bytes))).is_err() {
+                diagnostics::pending(Gauge::UdpSend, -1);
+                diagnostics::count(Counter::UdpSendErrors);
+            }
         }
     }
-
 }

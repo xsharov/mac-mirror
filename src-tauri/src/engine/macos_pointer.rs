@@ -81,11 +81,15 @@ impl MacPointer {
         }
         self.last_event = Instant::now();
         if self.last_displays.elapsed() > Duration::from_secs(2) {
+            let _span = super::Span::new(super::Timing::DisplayRefresh);
             self.displays = display_bounds();
             self.last_displays = Instant::now();
         }
-        let observed = CGEvent::new(self.source.clone())
-            .map_err(|_| "could not read the current mouse state".to_owned())?;
+        let observed = {
+            let _span = super::Span::new(super::Timing::PointerSample);
+            CGEvent::new(self.source.clone())
+                .map_err(|_| "could not read the current mouse state".to_owned())?
+        };
         let location = observed.location();
         let sampled = Point {
             x: location.x,
@@ -194,11 +198,14 @@ impl MacPointer {
             EventField::MOUSE_EVENT_PRESSURE,
             if self.buttons.is_empty() { 0.0 } else { 1.0 },
         );
-        event.post(if self.linear {
-            CGEventTapLocation::Session
-        } else {
-            CGEventTapLocation::HID
-        });
+        {
+            let _span = super::Span::new(super::Timing::PointerPost);
+            event.post(if self.linear {
+                CGEventTapLocation::Session
+            } else {
+                CGEventTapLocation::HID
+            });
+        }
         Ok(true)
     }
 }

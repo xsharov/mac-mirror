@@ -10,14 +10,7 @@ fn make_connection(
     outbound: bool,
 ) -> Connection {
     let (control_tx, control_rx) = tokio_mpsc::channel(CONTROL_QUEUE);
-    let tasks = spawn_connection_tasks(
-        key_id,
-        session_id,
-        reader,
-        writer,
-        control_rx,
-        event_tx,
-    );
+    let tasks = spawn_connection_tasks(key_id, session_id, reader, writer, control_rx, event_tx);
     Connection {
         key_id,
         remote_device_id: hello.device_id,
@@ -301,7 +294,12 @@ fn spawn_connection_tasks(
     });
     let writer = tokio::task::spawn_local(async move {
         while let Some(message) = control_rx.recv().await {
-            match timeout(CONTROL_WRITE_TIMEOUT, protocol::write_frame(&mut writer, &message)).await
+            let _span = Span::new(Timing::ControlWrite);
+            match timeout(
+                CONTROL_WRITE_TIMEOUT,
+                protocol::write_frame(&mut writer, &message),
+            )
+            .await
             {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
@@ -344,7 +342,16 @@ fn spawn_udp_receiver(
                 break;
             };
             if let Ok(datagram) = protocol::decode_datagram(&buffer[..length]) {
-                let _ = event_tx.send(NetworkEvent::Input(address, datagram)).await;
+                diagnostics::count(Counter::UdpReceived);
+                let _ = event_tx
+                    .send(NetworkEvent::Input(
+                        address,
+                        datagram,
+                        std::time::Instant::now(),
+                    ))
+                    .await;
+            } else {
+                diagnostics::count(Counter::UdpInvalid);
             }
         }
     })
@@ -354,17 +361,21 @@ fn spawn_udp_receiver(
 fn spawn_udp_sender(
     socket: std::sync::Arc<UdpSocket>,
 ) -> (
-    tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)>,
+    tokio_mpsc::UnboundedSender<Queued<(SocketAddr, protocol::EncodedInputDatagram)>>,
     tokio::task::AbortHandle,
 ) {
-    let (tx, mut rx) = tokio_mpsc::unbounded_channel::<(
-        SocketAddr,
-        protocol::EncodedInputDatagram,
-    )>();
+    let (tx, mut rx) =
+        tokio_mpsc::unbounded_channel::<Queued<(SocketAddr, protocol::EncodedInputDatagram)>>();
     let task = tokio::task::spawn_local(async move {
-        while let Some((address, datagram)) = rx.recv().await {
+        while let Some(queued) = rx.recv().await {
+            diagnostics::pending(Gauge::UdpSend, -1);
+            diagnostics::elapsed(Timing::UdpSendQueue, queued.at.elapsed());
+            let (address, datagram) = queued.value;
             if let Err(error) = socket.send_to(datagram.as_ref(), address).await {
+                diagnostics::count(Counter::UdpSendErrors);
                 log::warn!("input send failed: {error}");
+            } else {
+                diagnostics::count(Counter::UdpSent);
             }
         }
     });

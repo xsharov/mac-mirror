@@ -33,6 +33,7 @@ use tokio::{
 use crate::{
     clipboard::ClipboardService,
     config::ConfigStore,
+    diagnostics::{self, Counter, Gauge, Queued, Span, Timing},
     file_bridge::{ClipboardContentKind, ClipboardGenerationArbiter, FileBridge},
     file_transfer::{
         CancellationToken, PreparedTransfer, ReceivedTransfer, TransferBinding,
@@ -250,7 +251,7 @@ enum NetworkEvent {
     ConnectFailed(DeviceId, String),
     Rejected(DeviceId, String),
     Disconnected(DeviceId, SessionId, String),
-    Input(SocketAddr, InputDatagram),
+    Input(SocketAddr, InputDatagram, std::time::Instant),
     InboundTransfer {
         binding: crate::file_transfer::TransferBinding,
         address: SocketAddr,
@@ -308,6 +309,7 @@ struct ReceivingState {
     transfer_id: TransferId,
     return_handle: CaptureHandle,
     last_reliable_sequence: Option<u64>,
+    last_udp_sequence: Option<u64>,
     pressed_buttons: HashSet<u32>,
     layout_switch: LayoutSwitchState,
     shortcut_state: ClipboardShortcutState,
@@ -337,7 +339,8 @@ struct Engine {
     next_sequence: u64,
     event_rx: tokio_mpsc::Receiver<NetworkEvent>,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-    udp_sender: Option<tokio_mpsc::UnboundedSender<(SocketAddr, protocol::EncodedInputDatagram)>>,
+    udp_sender:
+        Option<tokio_mpsc::UnboundedSender<Queued<(SocketAddr, protocol::EncodedInputDatagram)>>>,
     network_tasks: Vec<tokio::task::AbortHandle>,
     monitor_tx: Sender<(String, u16)>,
     shutdown_reply: Option<Sender<()>>,

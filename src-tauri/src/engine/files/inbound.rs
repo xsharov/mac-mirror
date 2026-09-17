@@ -56,16 +56,19 @@ impl Engine {
                     transfer.cancellation.clone(),
                 ))
             });
-        if let Some((destination, offered, cancellation)) = task {
-            spawn_incoming_file_transfer(
-                binding,
+        if let Some((destination, offered, cancellation)) = task
+            && let Err(error) = spawn_incoming_file_transfer(
+                binding.clone(),
                 destination,
                 offered,
                 reader,
                 writer,
                 cancellation,
                 self.event_tx.clone(),
-            );
+            )
+        {
+            self.notify_file_failure(binding.transfer_id, &error);
+            self.fail_file_transfer(binding.transfer_id, error);
         }
     }
 }
