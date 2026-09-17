@@ -4,19 +4,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::DynBlock;
+use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField};
+use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use crossbeam_channel::Receiver;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSDragOperation, NSDraggingContext, NSDraggingItem,
-    NSDraggingSession, NSDraggingSource, NSEvent, NSEventType, NSFilePromiseProvider,
+    NSApplication, NSBackingStoreType, NSColor, NSDragOperation, NSDraggingContext, NSDraggingItem,
+    NSDraggingSession, NSDraggingSource, NSEvent, NSFilePromiseProvider,
     NSFilePromiseProviderDelegate, NSPasteboardWriting, NSStatusWindowLevel, NSView, NSWindow,
     NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSDictionary, NSError, NSLocalizedDescriptionKey, NSObject,
-    NSObjectProtocol, NSOperationQueue, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL,
+    NSObjectProtocol, NSOperationQueue, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
 
 use super::state::{BridgeCore, PreparedPromise};
@@ -130,6 +132,13 @@ define_class!(
     unsafe impl NSObjectProtocol for DragSource {}
 
     unsafe impl NSDraggingSource for DragSource {
+        #[unsafe(method(draggingSession:willBeginAtPoint:))]
+        fn began(&self, _session: &NSDraggingSession, _screen_point: NSPoint) {
+            let ivars = self.ivars();
+            log::info!("macOS native drag {} started", ivars.drag_id);
+            ivars.core.started(&ivars.drag_id);
+        }
+
         #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
         fn operation_mask(
             &self,
@@ -147,6 +156,10 @@ define_class!(
             operation: NSDragOperation,
         ) {
             let ivars = self.ivars();
+            log::info!(
+                "macOS native drag {} ended with {operation:?}",
+                ivars.drag_id
+            );
             ivars.core.ended(&ivars.drag_id, drag_operation(operation));
             release_source_resources(ivars.bridge_id, &ivars.drag_id);
         }
@@ -169,13 +182,71 @@ impl DragSource {
     }
 }
 
+struct DragSourceViewIvars {
+    bridge_id: u64,
+    core: Arc<BridgeCore>,
+    drag_id: String,
+}
+
+define_class!(
+    #[unsafe(super(NSView))]
+    #[name = "MacMirrorDragSourceView"]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DragSourceViewIvars]
+    struct DragSourceView;
+
+    unsafe impl NSObjectProtocol for DragSourceView {}
+
+    impl DragSourceView {
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(shouldDelayWindowOrderingForEvent:))]
+        fn delays_window_ordering(&self, _event: &NSEvent) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let ivars = self.ivars();
+            NSApplication::sharedApplication(self.mtm()).preventWindowOrdering();
+            if !ivars.core.can_start(&ivars.drag_id) {
+                return;
+            }
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
+                    start_session(self, event, ivars.bridge_id, &ivars.drag_id);
+                }))
+            }));
+            let error = match result {
+                Ok(Ok(())) => return,
+                Ok(Err(error)) => format!("macOS rejected native drag initiation: {error:?}"),
+                Err(_) => "macOS native drag initiation panicked".to_owned(),
+            };
+            let core = Arc::clone(&ivars.core);
+            let drag_id = ivars.drag_id.clone();
+            let bridge_id = ivars.bridge_id;
+            discard_drag(bridge_id, &drag_id);
+            core.abort_start(&drag_id, error);
+        }
+    }
+);
+
 struct DragSourceWindow {
     window: Retained<NSWindow>,
-    view: Retained<NSView>,
+    view: Retained<DragSourceView>,
 }
 
 impl DragSourceWindow {
-    fn new(mtm: MainThreadMarker, screen_point: NSPoint) -> Result<Self, String> {
+    fn new(
+        mtm: MainThreadMarker,
+        screen_point: NSPoint,
+        bridge_id: u64,
+        core: Arc<BridgeCore>,
+        drag_id: String,
+    ) -> Self {
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -190,7 +261,7 @@ impl DragSourceWindow {
         window.setBackgroundColor(Some(&clear));
         window.setOpaque(false);
         window.setHasShadow(false);
-        window.setIgnoresMouseEvents(true);
+        window.setIgnoresMouseEvents(false);
         window.setLevel(NSStatusWindowLevel);
         window.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -198,10 +269,18 @@ impl DragSourceWindow {
                 | NSWindowCollectionBehavior::IgnoresCycle
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
-        let view = window
-            .contentView()
-            .ok_or_else(|| "macOS drag source window has no content view".to_owned())?;
-        Ok(Self { window, view })
+        let view = mtm
+            .alloc::<DragSourceView>()
+            .set_ivars(DragSourceViewIvars {
+                bridge_id,
+                core,
+                drag_id,
+            });
+        let view: Retained<DragSourceView> = unsafe {
+            msg_send![super(view), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(96.0, 96.0))]
+        };
+        window.setContentView(Some(&view));
+        Self { window, view }
     }
 }
 
@@ -215,10 +294,10 @@ impl Drop for DragSourceWindow {
 struct NativeDrag {
     session: Option<Retained<NSDraggingSession>>,
     source_window: Option<DragSourceWindow>,
-    _source: Retained<DragSource>,
+    source: Retained<DragSource>,
     _providers: Vec<Retained<NSFilePromiseProvider>>,
     _delegates: Vec<Retained<PromiseDelegate>>,
-    _items: Vec<Retained<NSDraggingItem>>,
+    items: Vec<Retained<NSDraggingItem>>,
 }
 
 thread_local! {
@@ -236,6 +315,15 @@ pub(super) fn begin_drag(
     if !core.can_start(&offer.drag_id) {
         return Err("native drag was cancelled before initiation".to_owned());
     }
+    let previous_session = NATIVE_DRAGS.with(|registry| {
+        registry
+            .borrow()
+            .iter()
+            .any(|((id, _), drag)| *id == bridge_id && drag.session.is_some())
+    });
+    if previous_session {
+        return Err("the previous macOS drag session is still ending".to_owned());
+    }
     if NSEvent::pressedMouseButtons() & 1 == 0 {
         return Err(
             "macOS cannot start a native drag because the primary mouse button is not pressed"
@@ -243,10 +331,15 @@ pub(super) fn begin_drag(
         );
     }
     let screen_point = NSEvent::mouseLocation();
-    let source_window = DragSourceWindow::new(mtm, screen_point)?;
+    let source_window = DragSourceWindow::new(
+        mtm,
+        screen_point,
+        bridge_id,
+        Arc::clone(&core),
+        offer.drag_id.clone(),
+    );
     let window_point = source_window.window.convertPointFromScreen(screen_point);
     let view_point = source_window.view.convertPoint_fromView(window_point, None);
-    let event = drag_event(&source_window.window, window_point)?;
     let source = DragSource::new(mtm, bridge_id, Arc::clone(&core), offer.drag_id.clone());
     let workspace = NSWorkspace::sharedWorkspace();
     let mut providers = Vec::with_capacity(prepared.len());
@@ -275,10 +368,7 @@ pub(super) fn begin_drag(
         delegates.push(delegate);
         items.push(dragging_item);
     }
-    let view = source_window.view.clone();
     let window = source_window.window.clone();
-    let item_array = NSArray::from_retained_slice(&items);
-    let source_for_session = source.clone();
     if !core.can_start(&offer.drag_id) || NSEvent::pressedMouseButtons() & 1 == 0 {
         return Err("native drag was cancelled before initiation".to_owned());
     }
@@ -298,30 +388,80 @@ pub(super) fn begin_drag(
             NativeDrag {
                 session: None,
                 source_window: Some(source_window),
-                _source: source,
+                source,
                 _providers: providers,
                 _delegates: delegates,
-                _items: items,
+                items,
             },
         );
         removed
     });
     drop(stale);
+    window.setFrameOrigin(source_window_frame(NSEvent::mouseLocation()).origin);
     window.orderFrontRegardless();
-    let source_object: &ProtocolObject<dyn NSDraggingSource> =
-        ProtocolObject::from_ref(&*source_for_session);
+    post_source_mouse_down(&window)?;
+    Ok(())
+}
+
+fn start_session(view: &DragSourceView, event: &NSEvent, bridge_id: u64, drag_id: &str) {
+    let resources = NATIVE_DRAGS.with(|registry| {
+        registry
+            .borrow()
+            .get(&(bridge_id, drag_id.to_owned()))
+            .filter(|drag| drag.session.is_none())
+            .map(|drag| {
+                (
+                    NSArray::from_retained_slice(&drag.items),
+                    drag.source.clone(),
+                )
+            })
+    });
+    let Some((item_array, source)) = resources else {
+        return;
+    };
+    let source_object: &ProtocolObject<dyn NSDraggingSource> = ProtocolObject::from_ref(&*source);
     let session =
-        view.beginDraggingSessionWithItems_event_source(&item_array, &event, source_object);
+        view.beginDraggingSessionWithItems_event_source(&item_array, event, source_object);
     session.setAnimatesToStartingPositionsOnCancelOrFail(false);
     NATIVE_DRAGS.with(|registry| {
         if let Some(drag) = registry
             .borrow_mut()
-            .get_mut(&(bridge_id, offer.drag_id.clone()))
+            .get_mut(&(bridge_id, drag_id.to_owned()))
         {
             drag.session = Some(session);
         }
     });
-    core.started(&offer.drag_id);
+}
+
+fn post_source_mouse_down(window: &NSWindow) -> Result<(), String> {
+    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+        .map_err(|_| "could not create native drag event source".to_owned())?;
+    let observed = CGEvent::new(source.clone())
+        .map_err(|_| "could not read native drag cursor position".to_owned())?;
+    let number = crate::engine::remote_primary_mouse_event_number();
+    if number == 0 || NSEvent::pressedMouseButtons() & 1 == 0 {
+        return Err("native drag was released before initiation".to_owned());
+    }
+    let event = CGEvent::new_mouse_event(
+        source,
+        CGEventType::LeftMouseDown,
+        observed.location(),
+        CGMouseButton::Left,
+    )
+    .map_err(|_| "could not create native drag mouse-down event".to_owned())?;
+    event.set_flags(observed.get_flags());
+    event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, number);
+    event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, 1);
+    event.set_double_value_field(EventField::MOUSE_EVENT_PRESSURE, 1.0);
+    event.set_integer_value_field(
+        EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER,
+        window.windowNumber() as i64,
+    );
+    event.set_integer_value_field(
+        EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER_THAT_CAN_HANDLE_THIS_EVENT,
+        window.windowNumber() as i64,
+    );
+    event.post(CGEventTapLocation::Session);
     Ok(())
 }
 
@@ -332,6 +472,41 @@ pub(super) fn discard_drag(bridge_id: u64, drag_id: &str) {
             .remove(&(bridge_id, drag_id.to_owned()))
     });
     drop(drag);
+}
+
+pub(super) fn cancel_drag(bridge_id: u64, drag_id: &str) {
+    let active = NATIVE_DRAGS.with(|registry| {
+        registry
+            .borrow()
+            .get(&(bridge_id, drag_id.to_owned()))
+            .is_some_and(|drag| drag.session.is_some())
+    });
+    if !active {
+        discard_drag(bridge_id, drag_id);
+        return;
+    }
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::CombinedSessionState) else {
+        return;
+    };
+    for pressed in [true, false] {
+        if let Ok(event) = CGEvent::new_keyboard_event(source.clone(), 53, pressed) {
+            event.post_to_pid(std::process::id() as i32);
+        }
+    }
+}
+
+pub(super) fn cancel_all(bridge_id: u64) {
+    let drag_ids = NATIVE_DRAGS.with(|registry| {
+        registry
+            .borrow()
+            .keys()
+            .filter(|(id, _)| *id == bridge_id)
+            .map(|(_, drag_id)| drag_id.clone())
+            .collect::<Vec<_>>()
+    });
+    for drag_id in drag_ids {
+        cancel_drag(bridge_id, &drag_id);
+    }
 }
 
 fn release_source_resources(bridge_id: u64, drag_id: &str) {
@@ -362,21 +537,6 @@ fn drag_item_frame(view_point: NSPoint, index: usize) -> NSRect {
         NSPoint::new(view_point.x - 16.0 + offset, view_point.y - 16.0 - offset),
         size,
     )
-}
-
-fn drag_event(window: &NSWindow, window_point: NSPoint) -> Result<Retained<NSEvent>, String> {
-    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        NSEventType::LeftMouseDown,
-        window_point,
-        NSEvent::modifierFlags_class(),
-        NSProcessInfo::processInfo().systemUptime(),
-        window.windowNumber(),
-        None,
-        0,
-        1,
-        1.0,
-    )
-    .ok_or_else(|| "macOS refused to create a synthetic drag event".to_owned())
 }
 
 #[cfg(test)]

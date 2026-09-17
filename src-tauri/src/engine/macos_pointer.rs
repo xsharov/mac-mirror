@@ -1,0 +1,235 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, Instant};
+
+use core_graphics::{
+    display::CGDisplay,
+    event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField},
+    event_source::{CGEventSource, CGEventSourceStateID},
+    geometry::CGPoint,
+};
+use foreign_types::ForeignType;
+use input_event::{BTN_BACK, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Event, PointerEvent};
+
+use super::pointer_motion::{Bounds, Point, PointerMotion, click_count};
+
+static PRIMARY_EVENT_NUMBER: AtomicI64 = AtomicI64::new(0);
+
+pub(crate) fn remote_primary_mouse_event_number() -> i64 {
+    PRIMARY_EVENT_NUMBER.load(Ordering::Acquire)
+}
+
+pub(super) struct MacPointer {
+    source: CGEventSource,
+    linear: bool,
+    motion: PointerMotion,
+    displays: Vec<Bounds>,
+    buttons: BTreeMap<u32, i64>,
+    event_number: i64,
+    previous_click: Option<(u32, Instant, i64, Point)>,
+    last_event: Instant,
+    last_displays: Instant,
+}
+
+impl MacPointer {
+    pub(super) fn new(linear: bool) -> Result<Self, String> {
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+            .map_err(|_| "could not create the mouse event source".to_owned())?;
+        unsafe {
+            CGEventSourceSetLocalEventsSuppressionInterval(source.as_ptr(), 0.0);
+            for state in [0, 1] {
+                CGEventSourceSetLocalEventsFilterDuringSuppressionState(source.as_ptr(), 7, state);
+            }
+        }
+        Ok(Self {
+            source,
+            linear,
+            motion: PointerMotion::default(),
+            displays: display_bounds(),
+            buttons: BTreeMap::new(),
+            event_number: 1,
+            previous_click: None,
+            last_event: Instant::now(),
+            last_displays: Instant::now(),
+        })
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.motion.reset();
+        self.previous_click = None;
+    }
+
+    pub(super) fn release(&mut self) {
+        for button in self.buttons.keys().copied().collect::<Vec<_>>() {
+            let _ = self.consume(Event::Pointer(PointerEvent::Button {
+                time: 0,
+                button,
+                state: 0,
+            }));
+        }
+        self.reset();
+    }
+
+    pub(super) fn consume(&mut self, event: Event) -> Result<bool, String> {
+        let Event::Pointer(pointer @ (PointerEvent::Motion { .. } | PointerEvent::Button { .. })) =
+            event
+        else {
+            return Ok(false);
+        };
+        if self.buttons.is_empty() && self.last_event.elapsed() > Duration::from_millis(250) {
+            self.motion.reset();
+        }
+        self.last_event = Instant::now();
+        if self.last_displays.elapsed() > Duration::from_secs(2) {
+            self.displays = display_bounds();
+            self.last_displays = Instant::now();
+        }
+        let observed = CGEvent::new(self.source.clone())
+            .map_err(|_| "could not read the current mouse state".to_owned())?;
+        let location = observed.location();
+        let sampled = Point {
+            x: location.x,
+            y: location.y,
+        };
+        let (point, kind, button, number, clicks, dx, dy) = match pointer {
+            PointerEvent::Motion { dx, dy, .. } => {
+                let Some(point) = self
+                    .motion
+                    .advance(sampled, dx, dy, self.linear, &self.displays)
+                else {
+                    return Ok(true);
+                };
+                let held = self.buttons.first_key_value();
+                let button = held.map_or(BTN_LEFT, |(&button, _)| button);
+                let kind = match held.map(|(&button, _)| button) {
+                    Some(BTN_LEFT) => CGEventType::LeftMouseDragged,
+                    Some(BTN_RIGHT) => CGEventType::RightMouseDragged,
+                    Some(_) => CGEventType::OtherMouseDragged,
+                    None => CGEventType::MouseMoved,
+                };
+                (
+                    point,
+                    kind,
+                    button,
+                    held.map_or(0, |(_, &number)| number),
+                    0,
+                    dx,
+                    dy,
+                )
+            }
+            PointerEvent::Button { button, state, .. } => {
+                if !matches!(
+                    button,
+                    BTN_LEFT | BTN_RIGHT | BTN_MIDDLE | BTN_BACK | BTN_FORWARD
+                ) {
+                    return Ok(false);
+                }
+                let down = state != 0;
+                let kind = match (button, down) {
+                    (BTN_LEFT, true) => CGEventType::LeftMouseDown,
+                    (BTN_LEFT, false) => CGEventType::LeftMouseUp,
+                    (BTN_RIGHT, true) => CGEventType::RightMouseDown,
+                    (BTN_RIGHT, false) => CGEventType::RightMouseUp,
+                    (_, true) => CGEventType::OtherMouseDown,
+                    (_, false) => CGEventType::OtherMouseUp,
+                };
+                let number = if down {
+                    self.event_number = self.event_number.wrapping_add(1).max(1);
+                    if button == BTN_LEFT {
+                        PRIMARY_EVENT_NUMBER.store(self.event_number, Ordering::Release);
+                    }
+                    self.buttons.insert(button, self.event_number);
+                    self.event_number
+                } else {
+                    if button == BTN_LEFT {
+                        PRIMARY_EVENT_NUMBER.store(0, Ordering::Release);
+                    }
+                    self.buttons.remove(&button).unwrap_or(self.event_number)
+                };
+                let point = if self.linear {
+                    self.motion.position(sampled)
+                } else {
+                    sampled
+                };
+                let clicks = if down {
+                    let now = Instant::now();
+                    let clicks = click_count(self.previous_click, button, point, now);
+                    self.previous_click = Some((button, now, clicks, point));
+                    clicks
+                } else {
+                    self.previous_click.map_or(1, |(_, _, clicks, _)| clicks)
+                };
+                (point, kind, button, number, clicks, 0.0, 0.0)
+            }
+            _ => unreachable!(),
+        };
+        let mouse_button = match button {
+            BTN_LEFT => CGMouseButton::Left,
+            BTN_RIGHT => CGMouseButton::Right,
+            _ => CGMouseButton::Center,
+        };
+        let event = CGEvent::new_mouse_event(
+            self.source.clone(),
+            kind,
+            CGPoint::new(point.x, point.y),
+            mouse_button,
+        )
+        .map_err(|_| "could not create a mouse event".to_owned())?;
+        event.set_flags(observed.get_flags());
+        event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, number);
+        event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, clicks);
+        event.set_integer_value_field(
+            EventField::MOUSE_EVENT_BUTTON_NUMBER,
+            match button {
+                BTN_LEFT => 0,
+                BTN_RIGHT => 1,
+                BTN_BACK => 3,
+                BTN_FORWARD => 4,
+                _ => 2,
+            },
+        );
+        event.set_double_value_field(EventField::MOUSE_EVENT_DELTA_X, dx);
+        event.set_double_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy);
+        event.set_double_value_field(
+            EventField::MOUSE_EVENT_PRESSURE,
+            if self.buttons.is_empty() { 0.0 } else { 1.0 },
+        );
+        event.post(if self.linear {
+            CGEventTapLocation::Session
+        } else {
+            CGEventTapLocation::HID
+        });
+        Ok(true)
+    }
+}
+
+fn display_bounds() -> Vec<Bounds> {
+    CGDisplay::active_displays()
+        .unwrap_or_else(|_| vec![CGDisplay::main().id])
+        .into_iter()
+        .map(|id| {
+            let bounds = CGDisplay::new(id).bounds();
+            Bounds {
+                origin: Point {
+                    x: bounds.origin.x,
+                    y: bounds.origin.y,
+                },
+                width: bounds.size.width,
+                height: bounds.size.height,
+            }
+        })
+        .collect()
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceSetLocalEventsSuppressionInterval(
+        source: *mut core_graphics::sys::CGEventSource,
+        seconds: f64,
+    );
+    fn CGEventSourceSetLocalEventsFilterDuringSuppressionState(
+        source: *mut core_graphics::sys::CGEventSource,
+        filter: u32,
+        state: u32,
+    );
+}

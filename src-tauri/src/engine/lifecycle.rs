@@ -59,8 +59,15 @@ impl Engine {
             let emulation_backend = platform_emulation_backend();
             match InputEmulation::new(emulation_backend).await {
                 Ok(emulation) => {
-                    self.emulation = Some(EmulationService::start(emulation));
-                    self.snapshot.emulation_ready = true;
+                    match EmulationService::start(emulation, self.settings.linear_mouse_movement) {
+                        Ok(service) => {
+                            self.emulation = Some(service);
+                            self.snapshot.emulation_ready = true;
+                        }
+                        Err(error) => {
+                            self.set_error(format!("mouse emulation unavailable: {error}"))
+                        }
+                    }
                 }
                 Err(error) => self.set_error(format!("input emulation unavailable: {error}")),
             }
@@ -191,6 +198,7 @@ impl Engine {
                     clipboard_enabled,
                     clipboard_shortcuts,
                     windows_layout_switch,
+                    linear_mouse_movement,
                     reply,
                 } => {
                     let result = self
@@ -200,6 +208,7 @@ impl Engine {
                             clipboard_enabled,
                             clipboard_shortcuts,
                             windows_layout_switch,
+                            linear_mouse_movement,
                         )
                         .await;
                     let _ = reply.send(result);

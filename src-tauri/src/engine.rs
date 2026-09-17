@@ -11,9 +11,15 @@ use std::{
 
 use futures::StreamExt;
 mod admission;
+#[cfg(target_os = "macos")]
+mod macos_pointer;
+#[cfg(any(target_os = "macos", test))]
+mod pointer_motion;
 use admission::{AdmissionLimiter, AdmissionPermit, pending_has_capacity};
 use input_capture::{CaptureEvent, CaptureHandle, InputCapture};
 use input_emulation::{EmulationHandle, InputEmulation};
+#[cfg(target_os = "macos")]
+pub(crate) use macos_pointer::remote_primary_mouse_event_number;
 use rand::Rng;
 use serde::Serialize;
 use tokio::{
@@ -100,6 +106,7 @@ pub(crate) enum EngineCommand {
         clipboard_enabled: bool,
         clipboard_shortcuts: ClipboardShortcuts,
         windows_layout_switch: bool,
+        linear_mouse_movement: bool,
         reply: Sender<Result<(), String>>,
     },
     CancelFileTransfer(String, Sender<Result<(), String>>),

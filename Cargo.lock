@@ -2338,15 +2338,17 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
 name = "mac-mirror"
-version = "0.1.12"
+version = "0.1.15"
 dependencies = [
  "arboard",
  "audio-mirror-wire",
  "bincode",
  "block2",
  "core-foundation",
+ "core-graphics",
  "crossbeam-channel",
  "dirs 6.0.0",
+ "foreign-types",
  "futures",
  "input-capture",
  "input-emulation",

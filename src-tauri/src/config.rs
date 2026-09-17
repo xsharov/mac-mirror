@@ -76,3 +76,32 @@ pub fn save_to(path: impl AsRef<Path>, settings: &AppSettings) -> Result<(), Con
     writer.flush()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linear_mouse_movement_defaults_on_and_preserves_an_explicit_opt_out() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(CONFIG_FILE_NAME);
+        let store = ConfigStore::new(&path);
+        let settings = store.load_or_create().unwrap();
+        assert!(settings.linear_mouse_movement);
+        assert!(store.load().unwrap().linear_mouse_movement);
+
+        let mut legacy = serde_json::to_value(&settings).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("linearMouseMovement");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let mut migrated = store.load().unwrap();
+        assert!(migrated.linear_mouse_movement);
+        assert_eq!(migrated.device_id, settings.device_id);
+
+        migrated.linear_mouse_movement = false;
+        store.save(&migrated).unwrap();
+        assert!(!store.load().unwrap().linear_mouse_movement);
+    }
+}

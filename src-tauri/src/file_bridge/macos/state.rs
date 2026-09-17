@@ -79,6 +79,46 @@ mod tests {
         assert!(!core.contains_drag(&offer.drag_id));
         assert!(core.reserve(&offer).is_ok());
     }
+
+    #[test]
+    fn failed_drag_releases_session_before_native_end_callback() {
+        let (event_tx, _) = unbounded();
+        let core = BridgeCore::new(event_tx);
+        let first = offer();
+        let pending = core.reserve(&first).unwrap();
+        core.started(&first.drag_id);
+        core.fail_drag(&first.drag_id, "disconnected".to_owned())
+            .unwrap();
+        assert_eq!(
+            pending[0].completion_rx.recv().unwrap(),
+            Err("disconnected".to_owned())
+        );
+
+        let mut next = offer();
+        next.drag_id = "drag-2".to_owned();
+        assert!(core.reserve(&next).is_ok());
+        core.ended(&first.drag_id, DragOperation::None);
+        assert!(core.can_start(&next.drag_id));
+    }
+
+    #[test]
+    fn start_deadline_only_applies_until_appkit_confirms_session() {
+        let (event_tx, event_rx) = unbounded();
+        let core = BridgeCore::new(event_tx);
+        let offer = offer();
+        let _pending = core.reserve(&offer).unwrap();
+        assert!(core.can_start(&offer.drag_id));
+        assert!(event_rx.try_recv().is_err());
+
+        core.started(&offer.drag_id);
+        core.started(&offer.drag_id);
+        assert!(!core.can_start(&offer.drag_id));
+        assert!(matches!(
+            event_rx.try_recv().unwrap(),
+            MacFileBridgeEvent::Started { .. }
+        ));
+        assert!(event_rx.try_recv().is_err());
+    }
 }
 
 #[derive(Default)]
@@ -91,6 +131,7 @@ struct CoreDrag {
     order: Vec<String>,
     promises: HashMap<String, CorePromise>,
     dropped_emitted: bool,
+    started: bool,
     ended: bool,
 }
 
@@ -154,6 +195,7 @@ impl BridgeCore {
                     .collect(),
                 promises,
                 dropped_emitted: false,
+                started: false,
                 ended: false,
             },
         );
@@ -161,6 +203,18 @@ impl BridgeCore {
     }
 
     pub(super) fn started(&self, drag_id: &str) {
+        let started = self.state.lock().is_ok_and(|mut state| {
+            state.drags.get_mut(drag_id).is_some_and(|drag| {
+                if drag.started || drag.ended {
+                    return false;
+                }
+                drag.started = true;
+                true
+            })
+        });
+        if !started {
+            return;
+        }
         let _ = self.event_tx.send(MacFileBridgeEvent::Started {
             drag_id: drag_id.to_owned(),
         });
@@ -171,6 +225,7 @@ impl BridgeCore {
             state.active_session.as_deref() == Some(drag_id)
                 && state.drags.get(drag_id).is_some_and(|drag| {
                     !drag.ended
+                        && !drag.started
                         && drag
                             .promises
                             .values()
@@ -352,10 +407,13 @@ impl BridgeCore {
             .state
             .lock()
             .map_err(|_| "file bridge state is poisoned")?;
-        let drag = state
+        let mut drag = state
             .drags
-            .get_mut(drag_id)
+            .remove(drag_id)
             .ok_or_else(|| format!("unknown drag {drag_id}"))?;
+        if state.active_session.as_deref() == Some(drag_id) {
+            state.active_session = None;
+        }
         for promise in drag.promises.values_mut() {
             if !promise.completion_sent {
                 let _ = promise.completion_tx.send(Err(error.clone()));

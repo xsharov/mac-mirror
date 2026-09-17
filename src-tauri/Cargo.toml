@@ -1,6 +1,6 @@
 [package]
 name = "mac-mirror"
-version = "0.1.12"
+version = "0.1.15"
 description = "Control a Mac and mirror its audio over a local network"
 edition = "2024"
 license = "GPL-3.0-or-later"
@@ -72,6 +72,8 @@ tauri-plugin-single-instance = "2.4.4"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 core-foundation = "0.10.1"
+core-graphics = { version = "0.25.0", features = ["elcapitan"] }
+foreign-types = "0.5.0"
 libc = "0.2.177"
 objc2 = { version = "0.6.4", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [

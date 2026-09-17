@@ -62,6 +62,8 @@ struct SettingsRequest {
     clipboard_shortcuts: ClipboardShortcuts,
     #[serde(default = "enabled_by_default")]
     windows_layout_switch: bool,
+    #[serde(default = "enabled_by_default")]
+    linear_mouse_movement: bool,
 }
 
 fn enabled_by_default() -> bool {
@@ -162,6 +164,7 @@ fn update_settings(
             clipboard_enabled: request.clipboard_enabled,
             clipboard_shortcuts: request.clipboard_shortcuts,
             windows_layout_switch: request.windows_layout_switch,
+            linear_mouse_movement: request.linear_mouse_movement,
             reply,
         })??;
     state.engine.shutdown_and_wait()?;

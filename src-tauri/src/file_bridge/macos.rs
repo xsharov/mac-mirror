@@ -183,6 +183,17 @@ impl MacFileBridge {
                 .map_err(|error| format!("could not schedule macOS drag initiation: {error}"));
             if let Err(error) = result {
                 failure_core.abort_start(&drag_id, error);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if failure_core.can_start(&drag_id) {
+                let _ = failure_core.fail_drag(
+                    &drag_id,
+                    "macOS did not start the native drag session".to_owned(),
+                );
+                let _ = app.run_on_main_thread(move || {
+                    native::cancel_drag(bridge_id, &drag_id);
+                });
             }
         });
         Ok(())
@@ -210,11 +221,21 @@ impl MacFileBridge {
     }
 
     pub fn fail_drag(&self, drag_id: &str, error: impl Into<String>) -> Result<(), String> {
-        self.core.fail_drag(drag_id, error.into())
+        let result = self.core.fail_drag(drag_id, error.into());
+        let drag_id = drag_id.to_owned();
+        let bridge_id = self.id;
+        self.app
+            .run_on_main_thread(move || native::cancel_drag(bridge_id, &drag_id))
+            .map_err(|error| format!("could not cancel macOS drag session: {error}"))?;
+        result
     }
 
     pub fn shutdown(&self, error: impl Into<String>) {
         self.core.shutdown(error.into());
+        let bridge_id = self.id;
+        let _ = self
+            .app
+            .run_on_main_thread(move || native::cancel_all(bridge_id));
     }
 }
 

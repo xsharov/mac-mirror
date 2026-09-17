@@ -137,16 +137,23 @@ struct EmulationService {
 }
 
 impl EmulationService {
-    fn start(mut emulation: InputEmulation) -> Self {
+    fn start(mut emulation: InputEmulation, linear_mouse_movement: bool) -> Result<Self, String> {
+        #[cfg(target_os = "macos")]
+        let mut pointer = macos_pointer::MacPointer::new(linear_mouse_movement)?;
+        #[cfg(not(target_os = "macos"))]
+        let _ = linear_mouse_movement;
         let (request_tx, mut request_rx) = tokio_mpsc::unbounded_channel();
         let (terminate_tx, mut terminate_rx) =
             tokio_mpsc::unbounded_channel::<oneshot::Sender<()>>();
         tokio::task::spawn_local(async move {
             let mut handles = HashSet::new();
+
             loop {
                 let request = tokio::select! {
                     biased;
                     reply = terminate_rx.recv() => {
+                        #[cfg(target_os = "macos")]
+                        pointer.release();
                         emulation.terminate().await;
                         if let Some(reply) = reply { let _ = reply.send(()); }
                         return;
@@ -154,13 +161,18 @@ impl EmulationService {
                     request = request_rx.recv() => request,
                 };
                 let Some(request) = request else {
+                    #[cfg(target_os = "macos")]
+                    pointer.release();
                     emulation.terminate().await;
                     return;
                 };
+
                 match request {
                     EmulationRequest::Create(handle, reply) => {
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
+                            #[cfg(target_os = "macos")]
+                            pointer.reset();
                         }
                         let _ = reply.send(Ok(()));
                     }
@@ -175,7 +187,17 @@ impl EmulationService {
                                 ..
                             })
                         );
-                        if let Err(error) = emulation.consume(event, handle).await {
+                        #[cfg(target_os = "macos")]
+                        let handled = match pointer.consume(event) {
+                            Ok(handled) => handled,
+                            Err(error) => {
+                                log::error!("mouse emulation failed: {error}");
+                                true
+                            }
+                        };
+                        #[cfg(not(target_os = "macos"))]
+                        let handled = false;
+                        if !handled && let Err(error) = emulation.consume(event, handle).await {
                             log::error!("input emulation failed: {error}");
                         }
                         if key_down {
@@ -184,16 +206,18 @@ impl EmulationService {
                     }
                     EmulationRequest::Destroy(handle, reply) => {
                         handles.remove(&handle);
+                        #[cfg(target_os = "macos")]
+                        pointer.release();
                         emulation.destroy(handle).await;
                         let _ = reply.send(());
                     }
                 }
             }
         });
-        Self {
+        Ok(Self {
             request_tx,
             terminate_tx,
-        }
+        })
     }
 
     async fn create(&self, handle: EmulationHandle) -> Result<(), String> {

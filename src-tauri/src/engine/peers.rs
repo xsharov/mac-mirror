@@ -170,6 +170,7 @@ impl Engine {
         clipboard_enabled: bool,
         clipboard_shortcuts: ClipboardShortcuts,
         windows_layout_switch: bool,
+        linear_mouse_movement: bool,
     ) -> Result<(), String> {
         if listen_port == 0 {
             return Err("listen port must be between 1 and 65535".to_owned());
@@ -180,6 +181,7 @@ impl Engine {
         self.settings.clipboard_enabled = clipboard_enabled;
         self.settings.clipboard_shortcuts = clipboard_shortcuts;
         self.settings.windows_layout_switch = windows_layout_switch;
+        self.settings.linear_mouse_movement = linear_mouse_movement;
         if let Some(clipboard) = &self.clipboard {
             let _ = clipboard.set_enabled(clipboard_enabled);
         }

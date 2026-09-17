@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", test))]
+mod clipboard_poll;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -139,7 +141,7 @@ pub struct FileBridge {
     #[cfg(target_os = "macos")]
     suppressed_clipboard_change: Option<ClipboardGeneration>,
     #[cfg(target_os = "macos")]
-    last_clipboard_poll: std::time::Instant,
+    clipboard_poll: clipboard_poll::ClipboardPoll,
 }
 
 impl FileBridge {
@@ -161,12 +163,32 @@ impl FileBridge {
         #[cfg(target_os = "macos")]
         {
             let _ = edges.into_iter().count();
+            let inner = macos::MacFileBridge::new(app, "main");
+            let clipboard_reader = inner.clone();
+            let clipboard_poll = clipboard_poll::ClipboardPoll::start(move |last_generation| {
+                let observation = current_clipboard_observation()?;
+                if last_generation == Some(observation.generation) {
+                    return Ok(None);
+                }
+                let paths = if observation.kind == ClipboardContentKind::Files {
+                    let snapshot = clipboard_reader.read_clipboard_snapshot()?;
+                    if snapshot.generation != observation.generation {
+                        return Ok(None);
+                    }
+                    snapshot.paths
+                } else {
+                    Vec::new()
+                };
+                Ok(Some(clipboard_poll::ClipboardPollSnapshot {
+                    generation: observation.generation,
+                    paths,
+                }))
+            })?;
             Ok(Self {
-                inner: macos::MacFileBridge::new(app, "main"),
+                inner,
                 last_clipboard_change: None,
                 suppressed_clipboard_change: None,
-                last_clipboard_poll: std::time::Instant::now()
-                    - std::time::Duration::from_millis(250),
+                clipboard_poll,
             })
         }
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -227,8 +249,7 @@ impl FileBridge {
         }
         #[cfg(target_os = "macos")]
         {
-            self.last_clipboard_poll =
-                std::time::Instant::now() - std::time::Duration::from_millis(250);
+            self.clipboard_poll.request_scan();
             Ok(())
         }
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -253,6 +274,7 @@ impl FileBridge {
             let change_count = self.inner.set_clipboard_paths(paths)?;
             self.last_clipboard_change = Some(change_count);
             self.suppressed_clipboard_change = Some(change_count);
+            self.clipboard_poll.request_scan();
             Ok(())
         }
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -359,34 +381,17 @@ impl FileBridge {
                     return Ok(Some(event));
                 }
             }
-            if self.last_clipboard_poll.elapsed() >= std::time::Duration::from_millis(200) {
-                self.last_clipboard_poll = std::time::Instant::now();
-                let observation = current_clipboard_observation()?;
-                if self.last_clipboard_change == Some(observation.generation) {
-                    return Ok(None);
-                }
-                if observation.kind == ClipboardContentKind::Regular {
-                    self.last_clipboard_change = Some(observation.generation);
-                    self.suppressed_clipboard_change = None;
-                    return Ok(None);
-                }
-                let snapshot = self.inner.read_clipboard_snapshot()?;
-                if snapshot.generation != observation.generation {
-                    return Ok(None);
-                }
-                if self.last_clipboard_change != Some(snapshot.generation) {
-                    self.last_clipboard_change = Some(snapshot.generation);
-                    if self.suppressed_clipboard_change == Some(snapshot.generation) {
-                        self.suppressed_clipboard_change = None;
-                    } else {
-                        self.suppressed_clipboard_change = None;
-                        if !snapshot.paths.is_empty() {
-                            return Ok(Some(FileBridgeEvent::ClipboardPaths {
-                                generation: snapshot.generation,
-                                paths: snapshot.paths,
-                            }));
-                        }
-                    }
+            if let Some(snapshot) = self.clipboard_poll.poll(self.last_clipboard_change)?
+                && self.last_clipboard_change != Some(snapshot.generation)
+            {
+                self.last_clipboard_change = Some(snapshot.generation);
+                let suppressed =
+                    self.suppressed_clipboard_change.take() == Some(snapshot.generation);
+                if !suppressed && !snapshot.paths.is_empty() {
+                    return Ok(Some(FileBridgeEvent::ClipboardPaths {
+                        generation: snapshot.generation,
+                        paths: snapshot.paths,
+                    }));
                 }
             }
             Ok(None)

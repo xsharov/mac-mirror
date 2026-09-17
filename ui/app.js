@@ -29,6 +29,7 @@
     copyShortcutInput: byId("copyShortcutInput"),
     pasteShortcutInput: byId("pasteShortcutInput"),
     windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
+    linearMouseMovementInput: byId("linearMouseMovementInput"),
     monitorBindings: byId("monitorBindings"),
     monitorList: byId("monitorList"),
     refreshMonitorsButton: byId("refreshMonitorsButton"),
@@ -158,7 +159,8 @@
           copy: shortcutModifier(value(clipboardShortcuts, "copy")),
           paste: shortcutModifier(value(clipboardShortcuts, "paste"))
         },
-        windowsLayoutSwitch: value(settings, "windowsLayoutSwitch", "windows_layout_switch") !== false
+        windowsLayoutSwitch: value(settings, "windowsLayoutSwitch", "windows_layout_switch") !== false,
+        linearMouseMovement: value(settings, "linearMouseMovement", "linear_mouse_movement") !== false
       },
       peers: asArray(value(snapshot, "peers") || value(settings, "peers")).map(normalizePeer),
       approvals: asArray(value(snapshot, "pendingApprovals", "pending_approvals", "approvals")).map(normalizeApproval),
@@ -304,6 +306,7 @@
     elements.copyShortcutInput.value = settings.clipboardShortcuts.copy;
     elements.pasteShortcutInput.value = settings.clipboardShortcuts.paste;
     elements.windowsLayoutSwitchInput.checked = settings.windowsLayoutSwitch;
+    elements.linearMouseMovementInput.checked = settings.linearMouseMovement;
   }
 
   function renderMonitors() {
@@ -431,7 +434,8 @@
         copy: elements.copyShortcutInput.value,
         paste: elements.pasteShortcutInput.value
       },
-      windowsLayoutSwitch: elements.windowsLayoutSwitchInput.checked
+      windowsLayoutSwitch: elements.windowsLayoutSwitchInput.checked,
+      linearMouseMovement: elements.linearMouseMovementInput.checked
     };
     try {
       await action(event.submitter, () => call("update_settings", { request }), "Settings saved; service restarted");
