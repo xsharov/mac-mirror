@@ -69,82 +69,93 @@ async fn connect_peer(
     }
     let peer_address = stream.peer_addr().unwrap_or(address);
     let (mut reader, mut writer) = tokio::io::split(stream);
-    if let Err(error) = protocol::write_frame(
-        &mut writer,
-        &WireMessage::hello(
-            settings.device_id,
-            settings.device_name.clone(),
-            settings.listen_port,
+    let hello_result = timeout(
+        CONTROL_WRITE_TIMEOUT,
+        protocol::write_handshake_frame(
+            &mut writer,
+            &WireMessage::hello(
+                settings.device_id,
+                protocol::handshake_device_name(&settings.device_name),
+                settings.listen_port,
+            ),
         ),
     )
     .await
-    {
+    .map_err(|_| "handshake write timed out".to_owned())
+    .and_then(|result| result.map_err(|error| error.to_string()));
+    if let Err(error) = hello_result {
         let _ = event_tx
-            .send(NetworkEvent::ConnectFailed(peer.id, error.to_string()))
+            .send(NetworkEvent::ConnectFailed(peer.id, error))
             .await;
         return;
     }
-    loop {
-        match timeout(APPROVAL_TIMEOUT, protocol::read_frame(&mut reader)).await {
-            Ok(Ok(Some(WireMessage::AwaitingApproval))) => continue,
-            Ok(Ok(Some(WireMessage::Approved {
-                session_id,
+    match wait_for_approval(&mut reader).await {
+        Ok(WireMessage::Approved {
+            session_id,
+            device_id,
+            device_name,
+            udp_port,
+        }) => {
+            let hello = Hello {
                 device_id,
                 device_name,
                 udp_port,
-            }))) => {
-                let hello = Hello {
-                    device_id,
-                    device_name,
-                    udp_port,
-                };
-                let connection = make_connection(
-                    peer.id,
-                    hello,
-                    peer_address,
-                    session_id,
-                    writer,
-                    reader,
-                    event_tx.clone(),
-                    true,
-                );
-                let _ = event_tx.send(NetworkEvent::Connected(connection)).await;
-                return;
-            }
-            Ok(Ok(Some(WireMessage::Rejected { reason }))) => {
-                let _ = event_tx.send(NetworkEvent::Rejected(peer.id, reason)).await;
-                return;
-            }
-            Ok(Ok(Some(_))) => continue,
-            Ok(Ok(None)) => {
-                let _ = event_tx
-                    .send(NetworkEvent::ConnectFailed(
-                        peer.id,
-                        "connection closed".to_owned(),
-                    ))
-                    .await;
-                return;
-            }
-            Ok(Err(error)) => {
-                let _ = event_tx
-                    .send(NetworkEvent::ConnectFailed(peer.id, error.to_string()))
-                    .await;
-                return;
-            }
-            Err(_) => {
-                let _ = event_tx
-                    .send(NetworkEvent::ConnectFailed(
-                        peer.id,
-                        "approval timed out".to_owned(),
-                    ))
-                    .await;
-                return;
-            }
+            };
+            let connection = make_connection(
+                peer.id,
+                hello,
+                peer_address,
+                session_id,
+                writer,
+                reader,
+                event_tx.clone(),
+                true,
+            );
+            let _ = event_tx.send(NetworkEvent::Connected(connection)).await;
+        }
+        Ok(WireMessage::Rejected { reason }) => {
+            let _ = event_tx.send(NetworkEvent::Rejected(peer.id, reason)).await;
+        }
+        response => {
+            let error = response
+                .err()
+                .unwrap_or_else(|| "unexpected approval response".to_owned());
+            let _ = event_tx
+                .send(NetworkEvent::ConnectFailed(peer.id, error))
+                .await;
         }
     }
 }
 
-fn spawn_tcp_listener(listener: TcpListener, event_tx: tokio_mpsc::Sender<NetworkEvent>) {
+async fn wait_for_approval<R>(reader: &mut R) -> Result<WireMessage, String>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let deadline = tokio::time::Instant::now() + APPROVAL_TIMEOUT;
+    loop {
+        if tokio::time::Instant::now() >= deadline {
+            return Err("approval timed out".to_owned());
+        }
+        let message = tokio::time::timeout_at(deadline, protocol::read_handshake_frame(reader))
+            .await
+            .map_err(|_| "approval timed out".to_owned())?
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "connection closed".to_owned())?;
+        match message {
+            WireMessage::AwaitingApproval => {}
+            response @ (WireMessage::Approved { .. } | WireMessage::Rejected { .. }) => {
+                return Ok(response);
+            }
+            _ => return Err("unexpected approval response".to_owned()),
+        }
+    }
+}
+
+fn spawn_tcp_listener(
+    listener: TcpListener,
+    event_tx: tokio_mpsc::Sender<NetworkEvent>,
+) {
+    let limiter = AdmissionLimiter::default();
     tokio::task::spawn_local(async move {
         loop {
             let (stream, address) = match listener.accept().await {
@@ -156,6 +167,9 @@ fn spawn_tcp_listener(listener: TcpListener, event_tx: tokio_mpsc::Sender<Networ
                     continue;
                 }
             };
+            let Some(admission) = limiter.try_acquire(address.ip()) else {
+                continue;
+            };
             if let Err(error) = stream.set_nodelay(true) {
                 let _ = event_tx
                     .send(NetworkEvent::ListenerError(error.to_string()))
@@ -164,42 +178,65 @@ fn spawn_tcp_listener(listener: TcpListener, event_tx: tokio_mpsc::Sender<Networ
             }
             let tx = event_tx.clone();
             tokio::task::spawn_local(async move {
-                let (mut reader, mut writer) = tokio::io::split(stream);
-                let hello = match protocol::read_frame(&mut reader).await {
-                    Ok(Some(WireMessage::Hello {
-                        version,
-                        device_id,
-                        device_name,
-                        udp_port,
-                    })) if version == PROTOCOL_VERSION => Hello {
-                        device_id,
-                        device_name,
-                        udp_port,
-                    },
-                    Ok(Some(WireMessage::Hello { version, .. })) => {
-                        let _ = protocol::write_frame(
-                            &mut writer,
-                            &WireMessage::Rejected {
-                                reason: format!("unsupported protocol version {version}"),
-                            },
-                        )
-                        .await;
-                        return;
-                    }
-                    _ => return,
-                };
-                let _ = protocol::write_frame(&mut writer, &WireMessage::AwaitingApproval).await;
-                let _ = tx
-                    .send(NetworkEvent::InboundHello {
-                        hello,
-                        address,
-                        writer,
-                        reader,
-                    })
-                    .await;
+                let _ = timeout(
+                    CONTROL_WRITE_TIMEOUT,
+                    receive_initial_connection(stream, address, tx, admission),
+                )
+                .await;
             });
         }
     });
+}
+
+async fn receive_initial_connection(
+    stream: TcpStream,
+    address: SocketAddr,
+    event_tx: tokio_mpsc::Sender<NetworkEvent>,
+    admission: AdmissionPermit,
+) {
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let first = match protocol::read_handshake_frame(&mut reader).await {
+        Ok(Some(message)) => message,
+        _ => return,
+    };
+    let hello = match first {
+        WireMessage::Hello {
+            version,
+            device_id,
+            device_name,
+            udp_port,
+        } if version == PROTOCOL_VERSION => Hello {
+            device_id,
+            device_name,
+            udp_port,
+        },
+        WireMessage::Hello { version, .. } => {
+            let _ = protocol::write_handshake_frame(
+                &mut writer,
+                &WireMessage::Rejected {
+                    reason: format!("unsupported protocol version {version}"),
+                },
+            )
+            .await;
+            return;
+        }
+        _ => return,
+    };
+    if protocol::write_handshake_frame(&mut writer, &WireMessage::AwaitingApproval)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let _ = event_tx
+        .send(NetworkEvent::InboundHello {
+            hello,
+            address,
+            writer,
+            reader,
+            admission,
+        })
+        .await;
 }
 
 fn spawn_connection_tasks(
@@ -308,4 +345,9 @@ fn spawn_udp_sender(
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod network_limit_tests {
+    include!("network_limit_tests.rs");
 }

@@ -10,6 +10,8 @@ use std::{
 };
 
 use futures::StreamExt;
+mod admission;
+use admission::{AdmissionLimiter, AdmissionPermit, pending_has_capacity};
 use input_capture::{CaptureEvent, CaptureHandle, InputCapture};
 use input_emulation::{EmulationHandle, InputEmulation};
 use rand::Rng;
@@ -211,6 +213,7 @@ enum NetworkEvent {
         address: SocketAddr,
         writer: WriteHalf<TcpStream>,
         reader: ReadHalf<TcpStream>,
+        admission: AdmissionPermit,
     },
     Connected(Connection),
     Wire(DeviceId, SessionId, WireMessage),
@@ -234,6 +237,7 @@ struct PendingConnection {
     writer: WriteHalf<TcpStream>,
     reader: ReadHalf<TcpStream>,
     requested_at: std::time::Instant,
+    _admission: AdmissionPermit,
 }
 
 struct ControlState {

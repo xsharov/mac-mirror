@@ -10,10 +10,17 @@ impl Engine {
         let approved = WireMessage::Approved {
             session_id,
             device_id: self.settings.device_id,
-            device_name: self.settings.device_name.clone(),
+            device_name: protocol::handshake_device_name(&self.settings.device_name),
             udp_port: self.settings.listen_port,
         };
-        if protocol::write_frame(&mut writer, &approved).await.is_err() {
+        if !matches!(
+            timeout(
+                CONTROL_WRITE_TIMEOUT,
+                protocol::write_handshake_frame(&mut writer, &approved),
+            )
+            .await,
+            Ok(Ok(()))
+        ) {
             return;
         }
         let key_id = self
@@ -62,13 +69,17 @@ impl Engine {
             .pending
             .remove(&id)
             .ok_or("approval request no longer exists")?;
-        protocol::write_frame(
-            &mut pending.writer,
-            &WireMessage::Rejected {
-                reason: "rejected by user".to_owned(),
-            },
+        timeout(
+            CONTROL_WRITE_TIMEOUT,
+            protocol::write_handshake_frame(
+                &mut pending.writer,
+                &WireMessage::Rejected {
+                    reason: "rejected by user".to_owned(),
+                },
+            ),
         )
         .await
+        .map_err(|_| "rejection write timed out".to_owned())?
         .map_err(|error| error.to_string())
     }
 
@@ -167,6 +178,7 @@ impl Engine {
         if listen_port == 0 {
             return Err("listen port must be between 1 and 65535".to_owned());
         }
+        protocol::validate_device_name(device_name.trim()).map_err(|error| error.to_string())?;
         self.settings.device_name = device_name.trim().to_owned();
         self.settings.listen_port = listen_port;
         self.settings.clipboard_enabled = clipboard_enabled;

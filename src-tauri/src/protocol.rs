@@ -4,6 +4,12 @@ use std::{io, ops::Deref};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+mod handshake;
+pub use handshake::{
+    MAX_DEVICE_NAME_BYTES, MAX_HANDSHAKE_FRAME_SIZE, handshake_device_name, read_handshake_frame,
+    validate_device_name, write_handshake_frame,
+};
+
 pub const PROTOCOL_VERSION: u16 = 2;
 pub const UDP_MAGIC: [u8; 4] = *b"LMN1";
 pub const MAX_FRAME_SIZE: usize = 64 * 1024 * 1024;
@@ -305,6 +311,12 @@ pub enum ProtocolError {
     Codec(#[from] bincode::Error),
     #[error("frame is {0} bytes, limit is {MAX_FRAME_SIZE}")]
     FrameTooLarge(usize),
+    #[error("handshake frame is {0} bytes, limit is {MAX_HANDSHAKE_FRAME_SIZE}")]
+    HandshakeTooLarge(usize),
+    #[error("device name is {0} bytes, limit is {MAX_DEVICE_NAME_BYTES}")]
+    DeviceNameTooLong(usize),
+    #[error("unexpected message before connection approval")]
+    UnexpectedHandshakeMessage,
     #[error("datagram is {0} bytes, limit is {MAX_DATAGRAM_SIZE}")]
     DatagramTooLarge(usize),
     #[error("datagram is {actual} bytes, expected {expected}")]

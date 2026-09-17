@@ -225,6 +225,10 @@
               <label class="toggle-row" for="windowsLayoutSwitchInput"><span><strong>Windows layout switching</strong><small>Alt+Shift also switches macOS.</small></span><span class="switch"><input id="windowsLayoutSwitchInput" name="windowsLayoutSwitch" type="checkbox" checked><span></span></span></label>
               <button class="button button-primary button-full" type="submit">Save and restart</button>
             </form>
+            <div id="startupSetting" hidden>
+              <label class="toggle-row" for="startupInput"><span><strong>Start with Windows</strong><small>Open in the system tray when you sign in. Applies immediately.</small></span><span class="switch"><input id="startupInput" type="checkbox" disabled><span></span></span></label>
+              <p class="peer-error" id="startupError" role="alert" hidden></p>
+            </div>
           </article>
 
           <article class="setup-card monitor-card">
@@ -267,6 +271,7 @@
   <script src="./transfers.js" defer></script>
   <script src="./monitor-settings.js" defer></script>
   <script src="./app.js" defer></script>
+  <script src="./startup.js" defer></script>
   <script src="./audio.js" defer></script>
 </body>
 </html>

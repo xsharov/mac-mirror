@@ -6,10 +6,20 @@ impl Engine {
                 address,
                 writer,
                 reader,
+                admission,
             } => {
                 if self.settings.is_approved(hello.device_id) {
                     self.accept_connection(hello, address, writer, reader).await;
                 } else {
+                    if !pending_has_capacity(
+                        self.pending
+                            .iter()
+                            .filter(|(id, _)| **id != hello.device_id)
+                            .map(|(_, pending)| pending.address.ip()),
+                        address.ip(),
+                    ) {
+                        return;
+                    }
                     self.pending.insert(
                         hello.device_id,
                         PendingConnection {
@@ -18,6 +28,7 @@ impl Engine {
                             writer,
                             reader,
                             requested_at: std::time::Instant::now(),
+                            _admission: admission,
                         },
                     );
                     self.refresh_snapshot();

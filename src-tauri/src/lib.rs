@@ -7,6 +7,7 @@ mod model;
 mod monitor;
 mod permissions;
 mod protocol;
+mod startup;
 mod tray;
 
 use std::net::{IpAddr, SocketAddr};
@@ -239,6 +240,8 @@ pub fn run() {
             set_monitor_input,
             get_monitor_input,
             toggle_monitor_input,
+            startup::get_startup_state,
+            startup::set_startup_enabled,
             audio_commands::get_audio_role,
             audio_commands::configure_sender,
             audio_commands::start_sender,
@@ -262,14 +265,6 @@ pub fn run() {
             }
             #[cfg(windows)]
             {
-                #[cfg(not(debug_assertions))]
-                {
-                    use tauri_plugin_autostart::ManagerExt;
-
-                    app.autolaunch()
-                        .enable()
-                        .map_err(|error| format!("could not enable Windows autostart: {error}"))?;
-                }
                 let data_directory = app
                     .path()
                     .app_local_data_dir()
