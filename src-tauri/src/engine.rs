@@ -18,8 +18,6 @@ mod pointer_motion;
 use admission::{AdmissionLimiter, AdmissionPermit, pending_has_capacity};
 use input_capture::{CaptureEvent, CaptureHandle, InputCapture};
 use input_emulation::{EmulationHandle, InputEmulation};
-#[cfg(target_os = "macos")]
-pub(crate) use macos_pointer::remote_primary_mouse_event_number;
 use rand::Rng;
 use serde::Serialize;
 use tokio::{
@@ -111,6 +109,7 @@ pub(crate) enum EngineCommand {
         reply: Sender<Result<(), String>>,
     },
     CancelFileTransfer(String, Sender<Result<(), String>>),
+    OpenFileShelf(String, Sender<Result<(), String>>),
     AttachFileBridge(tauri::AppHandle, Sender<Result<(), String>>),
     Release,
     Shutdown,

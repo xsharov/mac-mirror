@@ -33,7 +33,6 @@ impl Engine {
                 }
                 let ManagedFileTransferRole::Incoming {
                     items,
-                    promises,
                     destination,
                     started,
                     attempts,
@@ -52,7 +51,7 @@ impl Engine {
                 transfer.snapshot.error.clear();
                 Some((
                     destination,
-                    offered_receive_roots(items, promises),
+                    offered_receive_roots(items),
                     transfer.cancellation.clone(),
                 ))
             });

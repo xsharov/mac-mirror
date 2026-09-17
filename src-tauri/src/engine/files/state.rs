@@ -8,7 +8,10 @@ impl Engine {
         items: &[FileOfferItem],
         status: FileTransferStatus,
     ) -> FileTransferSnapshot {
-        let names = items.iter().map(|item| item.name.clone()).collect::<Vec<_>>();
+        let names = items
+            .iter()
+            .map(|item| item.name.clone())
+            .collect::<Vec<_>>();
         FileTransferSnapshot {
             id: transfer_id.to_string(),
             direction,
@@ -90,15 +93,88 @@ impl Engine {
     }
 
     fn prune_file_transfers(&mut self) {
-        while self.file_transfers.len() > 32 {
-            let oldest = self
-                .file_transfers
-                .iter()
-                .filter(|(_, transfer)| is_terminal_status(transfer.snapshot.status))
-                .min_by_key(|(_, transfer)| transfer.order)
-                .map(|(id, _)| *id);
-            let Some(oldest) = oldest else { break };
-            self.file_transfers.remove(&oldest);
+        prune_file_transfer_history(&mut self.file_transfers);
+    }
+}
+
+fn prune_file_transfer_history(transfers: &mut HashMap<FileTransferId, ManagedFileTransfer>) {
+    while transfers.len() > 32 {
+        let oldest = transfers
+            .iter()
+            .filter(|(_, transfer)| {
+                transfer.finalized && is_terminal_status(transfer.snapshot.status)
+            })
+            .min_by_key(|(_, transfer)| transfer.order)
+            .map(|(id, _)| *id);
+        let Some(oldest) = oldest else { break };
+        transfers.remove(&oldest);
+    }
+}
+
+#[cfg(test)]
+mod file_transfer_history_tests {
+    use super::*;
+
+    fn transfer(order: u64, finalized: bool, destination: PathBuf) -> ManagedFileTransfer {
+        let binding = TransferBinding::random(3);
+        ManagedFileTransfer {
+            snapshot: FileTransferSnapshot {
+                id: binding.transfer_id.to_string(),
+                direction: FileTransferDirection::Incoming,
+                trigger: FileTransferTrigger::DragDrop,
+                status: FileTransferStatus::Completed,
+                peer_name: "peer".to_owned(),
+                display_name: "report.txt".to_owned(),
+                item_count: 1,
+                bytes_done: 4,
+                total_bytes: 4,
+                current_path: String::new(),
+                destination: destination.display().to_string(),
+                error: String::new(),
+            },
+            binding,
+            peer_id: DeviceId::new(),
+            cancellation: CancellationToken::default(),
+            clipboard_epoch: None,
+            finalized,
+            role: ManagedFileTransferRole::Incoming {
+                items: Vec::new(),
+                destination: Some(destination),
+                started: true,
+                attempts: 1,
+                shelf_updated_at: None,
+            },
+            order,
         }
     }
+
+    #[test]
+    fn pruning_retains_unfinalized_completion_and_keeps_staged_files() {
+        let cache = tempfile::tempdir().unwrap();
+        let staged = cache.path().join("report.txt");
+        std::fs::write(&staged, b"data").unwrap();
+        let mut transfers = HashMap::new();
+        let pending = transfer(0, false, cache.path().to_path_buf());
+        let pending_id = pending.binding.transfer_id;
+        transfers.insert(pending_id, pending);
+        let oldest = transfer(1, true, cache.path().to_path_buf());
+        let oldest_id = oldest.binding.transfer_id;
+        transfers.insert(oldest_id, oldest);
+        for order in 2..34 {
+            let transfer = transfer(order, true, cache.path().to_path_buf());
+            transfers.insert(transfer.binding.transfer_id, transfer);
+        }
+
+        prune_file_transfer_history(&mut transfers);
+
+        assert_eq!(transfers.len(), 32);
+        assert!(transfers.contains_key(&pending_id));
+        assert!(!transfers.contains_key(&oldest_id));
+        assert_eq!(std::fs::read(staged).unwrap(), b"data");
+    }
+}
+
+#[cfg(test)]
+mod file_transfer_progress_tests {
+    include!("progress_tests.rs");
 }

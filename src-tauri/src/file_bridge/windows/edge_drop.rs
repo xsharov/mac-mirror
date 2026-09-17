@@ -38,10 +38,8 @@ use super::{
 
 const WINDOW_CLASS_NAME: PCWSTR = w!("mac-mirror-file-bridge-window");
 pub(super) const THREAD_WAKE_MESSAGE: u32 = WM_APP + 0x31;
-pub(super) const DRAG_RELEASE_TIMER_ID: usize = 2;
 const COMMAND_TIMER_ID: usize = 1;
 const COMMAND_TIMER_INTERVAL_MS: u32 = 250;
-const DRAG_RELEASE_TIMER_INTERVAL_MS: u32 = 16;
 const EDGE_THICKNESS: i32 = 8;
 
 pub(super) struct WindowsHost {
@@ -83,14 +81,6 @@ impl WindowsHost {
         self.edges =
             create_edge_windows(active_edges, self.class.instance, event_tx, &self.handoff)?;
         Ok(())
-    }
-
-    pub(super) fn start_drag_release_polling(&self) -> Result<(), String> {
-        self.controller.start_drag_release_polling()
-    }
-
-    pub(super) fn stop_drag_release_polling(&self) {
-        self.controller.stop_drag_release_polling();
     }
 
     pub(super) fn poll_drag_handoff(&self) {
@@ -186,33 +176,10 @@ impl ControllerWindow {
         }
         Ok(controller)
     }
-
-    fn start_drag_release_polling(&self) -> Result<(), String> {
-        if unsafe {
-            SetTimer(
-                Some(self.hwnd),
-                DRAG_RELEASE_TIMER_ID,
-                DRAG_RELEASE_TIMER_INTERVAL_MS,
-                None,
-            )
-        } == 0
-        {
-            return Err(format!(
-                "SetTimer for drag release failed: {}",
-                windows::core::Error::from_thread()
-            ));
-        }
-        Ok(())
-    }
-
-    fn stop_drag_release_polling(&self) {
-        let _ = unsafe { KillTimer(Some(self.hwnd), DRAG_RELEASE_TIMER_ID) };
-    }
 }
 
 impl Drop for ControllerWindow {
     fn drop(&mut self) {
-        self.stop_drag_release_polling();
         let _ = unsafe { KillTimer(Some(self.hwnd), COMMAND_TIMER_ID) };
         let _ = unsafe { RemoveClipboardFormatListener(self.hwnd) };
         let _ = unsafe { DestroyWindow(self.hwnd) };
@@ -472,10 +439,6 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
         EdgeDropTarget::no_effect(effect);
         Ok(())
     }
-}
-
-pub(super) fn left_button_is_down() -> bool {
-    (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) }) < 0
 }
 
 #[cfg(test)]

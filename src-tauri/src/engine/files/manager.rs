@@ -78,18 +78,6 @@ impl Engine {
                             FileTransferTrigger::DragDrop,
                         ) {
                             Ok(transfer_id) => {
-                                let latch = self
-                                    .file_bridge
-                                    .as_ref()
-                                    .ok_or_else(|| "native file bridge is unavailable".to_owned())
-                                    .and_then(|bridge| {
-                                        bridge.arm_drag_release_latch(&transfer_id.to_string())
-                                    });
-                                if let Err(error) = latch {
-                                    self.notify_file_failure(transfer_id, &error);
-                                    self.fail_file_transfer(transfer_id, error);
-                                    continue;
-                                }
                                 if let Err(error) = self.arm_file_drag_control(peer_id).await {
                                     self.notify_file_failure(transfer_id, &error);
                                     self.fail_file_transfer(transfer_id, error);
@@ -99,36 +87,9 @@ impl Engine {
                         }
                     }
                 }
-                FileBridgeEvent::RemoteDragDropped {
-                    transfer_id,
-                    destinations,
-                } => {
-                    self.handle_remote_file_drop(&transfer_id, destinations)
-                        .await
-                }
-                FileBridgeEvent::RemoteDragCancelled { transfer_id } => {
-                    if let Some(id) = self.file_transfer_id(&transfer_id) {
-                        self.cancel_file_transfer_id(id, true);
-                    }
-                }
-                FileBridgeEvent::RemoteDragFailed { transfer_id, error } => {
-                    if let Some(id) = self.file_transfer_id(&transfer_id) {
-                        let active = self
-                            .file_transfers
-                            .get(&id)
-                            .is_some_and(|transfer| !is_terminal_status(transfer.snapshot.status));
-                        if active {
-                            self.notify_file_failure(id, &error);
-                            self.fail_file_transfer(id, error);
-                        }
-                    }
-                }
                 FileBridgeEvent::Failure(error) => self.set_error(error),
                 FileBridgeEvent::DragCancelled { edge } => {
                     let _ = edge;
-                }
-                FileBridgeEvent::DragButtonReleased { transfer_id } => {
-                    self.handle_drag_button_released(&transfer_id);
                 }
                 FileBridgeEvent::ClipboardPaths { .. } => {}
             }
@@ -209,7 +170,7 @@ impl Engine {
             if trigger == FileTransferTrigger::Clipboard {
                 FileTransferStatus::Preparing
             } else {
-                FileTransferStatus::WaitingForDrop
+                FileTransferStatus::Connecting
             },
         );
         let cancellation = CancellationToken::default();
@@ -303,18 +264,13 @@ impl Engine {
                 return;
             }
         };
-        let status = if trigger == FileTransferTrigger::Clipboard {
-            FileTransferStatus::Connecting
-        } else {
-            FileTransferStatus::WaitingForDrop
-        };
         let snapshot = self.new_file_transfer_snapshot(
             binding.transfer_id,
             peer_id,
             FileTransferDirection::Incoming,
             trigger,
             &items,
-            status,
+            FileTransferStatus::Connecting,
         );
         self.file_transfers.insert(
             binding.transfer_id,
@@ -328,10 +284,9 @@ impl Engine {
                 role: ManagedFileTransferRole::Incoming {
                     items: items.clone(),
                     destination: None,
-                    promises: Vec::new(),
-                    native_drag_started: false,
                     started: false,
                     attempts: 0,
+                    shelf_updated_at: None,
                 },
                 order: self.next_file_transfer_order,
             },
@@ -344,13 +299,30 @@ impl Engine {
         } else if !self
             .file_bridge
             .as_ref()
-            .is_some_and(FileBridge::supports_native_drag)
+            .is_some_and(FileBridge::supports_file_shelf)
         {
-            let error = "native file dragging is unavailable".to_owned();
+            let error = "incoming file window is unavailable".to_owned();
             self.reject_file_offer(peer_id, &binding, &error);
             self.fail_file_transfer(binding.transfer_id, error);
         } else {
-            self.start_waiting_remote_drag(peer_id).await;
+            let result = self
+                .file_bridge
+                .as_ref()
+                .expect("file shelf checked")
+                .show_file_shelf(&binding.transfer_id.to_string(), &items);
+            match result {
+                Ok(()) => {
+                    self.accept_incoming_file_transfer(
+                        binding.transfer_id,
+                        file_shelf_destination(binding.transfer_id),
+                    )
+                    .await
+                }
+                Err(error) => {
+                    self.reject_file_offer(peer_id, &binding, &error);
+                    self.fail_file_transfer(binding.transfer_id, error);
+                }
+            }
         }
         self.prune_file_transfers();
     }
@@ -432,123 +404,6 @@ impl Engine {
         }) {
             self.notify_file_failure(transfer_id, &error);
             self.fail_file_transfer(transfer_id, error);
-        }
-    }
-
-    async fn start_waiting_remote_drag(&mut self, peer_id: DeviceId) {
-        let receiving_handle = self.receiving.as_ref().and_then(|receiving| {
-            (self.peer_id_for_connection(receiving.device_id) == peer_id)
-                .then_some(receiving.return_handle)
-        });
-        let Some(receiving_handle) = receiving_handle else {
-            return;
-        };
-        let candidate = self
-            .file_transfers
-            .iter()
-            .filter(|(_, transfer)| {
-                transfer.peer_id == peer_id
-                    && transfer.snapshot.direction == FileTransferDirection::Incoming
-                    && transfer.snapshot.trigger == FileTransferTrigger::DragDrop
-                    && transfer.snapshot.status == FileTransferStatus::WaitingForDrop
-            })
-            .max_by_key(|(_, transfer)| transfer.order)
-            .map(|(id, _)| *id);
-        let Some(transfer_id) = candidate else {
-            return;
-        };
-        let items = self
-            .file_transfers
-            .get_mut(&transfer_id)
-            .and_then(|transfer| {
-                let ManagedFileTransferRole::Incoming {
-                    items,
-                    native_drag_started,
-                    ..
-                } = &mut transfer.role
-                else {
-                    return None;
-                };
-                if *native_drag_started {
-                    return None;
-                }
-                *native_drag_started = true;
-                Some(items.clone())
-            });
-        let Some(items) = items else {
-            return;
-        };
-        let needs_button_down = self
-            .receiving
-            .as_ref()
-            .is_some_and(|receiving| !receiving.pressed_buttons.contains(&input_event::BTN_LEFT));
-        if needs_button_down {
-            if let Some(receiving) = self.receiving.as_mut() {
-                receiving.pressed_buttons.insert(input_event::BTN_LEFT);
-            }
-            if let Some(emulation) = self.emulation.as_ref() {
-                let _ = emulation.consume(
-                    input_event::Event::Pointer(input_event::PointerEvent::Button {
-                        time: 0,
-                        button: input_event::BTN_LEFT,
-                        state: 1,
-                    }),
-                    receiving_handle,
-                );
-            }
-        }
-        let active = self
-            .file_transfers
-            .get(&transfer_id)
-            .is_some_and(|transfer| !is_terminal_status(transfer.snapshot.status));
-        if !active {
-            return;
-        }
-        let result = self
-            .file_bridge
-            .as_ref()
-            .ok_or_else(|| "native file dragging is unavailable".to_owned())
-            .and_then(|bridge| bridge.begin_drag(&transfer_id.to_string(), &items));
-        if let Err(error) = result {
-            self.notify_file_failure(transfer_id, &error);
-            self.fail_file_transfer(transfer_id, error);
-        }
-    }
-
-    fn release_remote_drag_button(&mut self, transfer_id: FileTransferId) {
-        let Some(peer_id) = self.file_transfers.get(&transfer_id).and_then(|transfer| {
-            (transfer.snapshot.trigger == FileTransferTrigger::DragDrop
-                && transfer.snapshot.status == FileTransferStatus::WaitingForDrop
-                && matches!(
-                    transfer.role,
-                    ManagedFileTransferRole::Incoming {
-                        native_drag_started: true,
-                        ..
-                    }
-                ))
-            .then_some(transfer.peer_id)
-        }) else {
-            return;
-        };
-        let active = self
-            .receiving
-            .as_ref()
-            .is_some_and(|receiving| self.peer_id_for_connection(receiving.device_id) == peer_id);
-        if !active {
-            return;
-        }
-        if let Some(receiving) = self.receiving.as_mut()
-            && receiving.pressed_buttons.remove(&input_event::BTN_LEFT)
-            && let Some(emulation) = self.emulation.as_ref()
-        {
-            let _ = emulation.consume(
-                input_event::Event::Pointer(input_event::PointerEvent::Button {
-                    time: 0,
-                    button: input_event::BTN_LEFT,
-                    state: 0,
-                }),
-                receiving.return_handle,
-            );
         }
     }
 }

@@ -488,10 +488,14 @@
   });
 
   elements.transferList.addEventListener("click", async (event) => {
-    const button = event.target.closest('[data-transfer-action="cancel"]');
+    const button = event.target.closest("[data-transfer-action]");
     if (!button) return;
+    const transferAction = button.dataset.transferAction;
+    if (transferAction !== "cancel" && transferAction !== "open-shelf") return;
     try {
-      await action(button, () => call("cancel_file_transfer", { transferId: button.dataset.id }), "Transfer cancelled");
+      const command = transferAction === "cancel" ? "cancel_file_transfer" : "open_file_shelf";
+      const message = transferAction === "cancel" ? "Transfer cancelled" : "Received files opened";
+      await action(button, () => call(command, { transferId: button.dataset.id }), message);
       state.transferSignature = "";
       await pollSnapshot();
     } catch (_) {}

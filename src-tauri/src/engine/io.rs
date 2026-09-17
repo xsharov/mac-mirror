@@ -200,8 +200,6 @@ impl Engine {
                         transfer_id,
                     },
                 );
-                self.start_waiting_remote_drag(self.peer_id_for_connection(id))
-                    .await;
                 self.switch_monitor(id, false);
             }
             WireMessage::Ack {

@@ -268,6 +268,10 @@ impl Engine {
                     let result = self.cancel_file_transfer(&id);
                     let _ = reply.send(result);
                 }
+                EngineCommand::OpenFileShelf(id, reply) => {
+                    let result = self.open_file_shelf(&id);
+                    let _ = reply.send(result);
+                }
                 EngineCommand::AttachFileBridge(app, reply) => {
                     let result = self.attach_file_bridge(app);
                     let _ = reply.send(result);

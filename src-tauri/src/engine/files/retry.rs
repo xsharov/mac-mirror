@@ -33,18 +33,24 @@ impl Engine {
         transfer_id: FileTransferId,
         result: Result<PreparedTransfer, String>,
     ) {
-        let active = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            !transfer.finalized
-                && !is_terminal_status(transfer.snapshot.status)
-                && matches!(transfer.role, ManagedFileTransferRole::Outgoing { .. })
-        });
+        let active = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                !transfer.finalized
+                    && !is_terminal_status(transfer.snapshot.status)
+                    && matches!(transfer.role, ManagedFileTransferRole::Outgoing { .. })
+            });
         if !active {
             return;
         }
         match result {
             Ok(prepared) => {
                 if prepared.binding().transfer_id != transfer_id {
-                    self.fail_file_transfer(transfer_id, "prepared transfer ID mismatch".to_owned());
+                    self.fail_file_transfer(
+                        transfer_id,
+                        "prepared transfer ID mismatch".to_owned(),
+                    );
                     return;
                 }
                 let prepared = Arc::new(prepared);
@@ -89,66 +95,67 @@ impl Engine {
             .and_then(|id| self.connections.get(&id))
             .map(|connection| connection.udp_address)
         else {
-            self.fail_file_transfer(transfer_id, "the destination device disconnected".to_owned());
+            self.fail_file_transfer(
+                transfer_id,
+                "the destination device disconnected".to_owned(),
+            );
             return;
         };
-        let task = self.file_transfers.get_mut(&transfer_id).and_then(|transfer| {
-            if transfer.finalized
-                || is_terminal_status(transfer.snapshot.status)
-                || transfer.cancellation.is_cancelled()
-            {
-                return None;
-            }
-            let ManagedFileTransferRole::Outgoing {
-                prepared,
-                accepted,
-                started,
-                attempts,
-                ..
-            } = &mut transfer.role
-            else {
-                return None;
-            };
-            if !*accepted || *started || *attempts >= MAX_FILE_TRANSFER_ATTEMPTS {
-                return None;
-            }
-            let prepared = prepared.as_ref()?.clone();
-            *started = true;
-            *attempts += 1;
-            transfer.snapshot.status = FileTransferStatus::Connecting;
-            transfer.snapshot.error.clear();
-            Some((prepared, transfer.cancellation.clone()))
-        });
+        let task = self
+            .file_transfers
+            .get_mut(&transfer_id)
+            .and_then(|transfer| {
+                if transfer.finalized
+                    || is_terminal_status(transfer.snapshot.status)
+                    || transfer.cancellation.is_cancelled()
+                {
+                    return None;
+                }
+                let ManagedFileTransferRole::Outgoing {
+                    prepared,
+                    accepted,
+                    started,
+                    attempts,
+                    ..
+                } = &mut transfer.role
+                else {
+                    return None;
+                };
+                if !*accepted || *started || *attempts >= MAX_FILE_TRANSFER_ATTEMPTS {
+                    return None;
+                }
+                let prepared = prepared.as_ref()?.clone();
+                *started = true;
+                *attempts += 1;
+                transfer.snapshot.status = FileTransferStatus::Connecting;
+                transfer.snapshot.error.clear();
+                Some((prepared, transfer.cancellation.clone()))
+            });
         if let Some((prepared, cancellation)) = task
-            && let Err(error) = spawn_outgoing_file_transfer(
-                prepared,
-                address,
-                cancellation,
-                self.event_tx.clone(),
-            )
+            && let Err(error) =
+                spawn_outgoing_file_transfer(prepared, address, cancellation, self.event_tx.clone())
         {
             self.notify_file_failure(transfer_id, &error);
             self.fail_file_transfer(transfer_id, error);
         }
     }
 
-    async fn retry_outgoing_file_transfer(
-        &mut self,
-        transfer_id: FileTransferId,
-        generation: u8,
-    ) {
-        let current = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            !transfer.finalized
-                && transfer.snapshot.status == FileTransferStatus::Connecting
-                && matches!(
-                    transfer.role,
-                    ManagedFileTransferRole::Outgoing {
-                        attempts,
-                        started: false,
-                        ..
-                    } if attempts == generation
-                )
-        });
+    async fn retry_outgoing_file_transfer(&mut self, transfer_id: FileTransferId, generation: u8) {
+        let current = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                !transfer.finalized
+                    && transfer.snapshot.status == FileTransferStatus::Connecting
+                    && matches!(
+                        transfer.role,
+                        ManagedFileTransferRole::Outgoing {
+                            attempts,
+                            started: false,
+                            ..
+                        } if attempts == generation
+                    )
+            });
         if current {
             self.start_outgoing_file_transfer(transfer_id).await;
         }
@@ -159,32 +166,35 @@ impl Engine {
         transfer_id: FileTransferId,
         error: &TransferTaskError,
     ) -> bool {
-        let retry = self.file_transfers.get_mut(&transfer_id).and_then(|transfer| {
-            let attempts = match &mut transfer.role {
-                ManagedFileTransferRole::Outgoing {
-                    started, attempts, ..
-                }
-                | ManagedFileTransferRole::Incoming {
-                    started, attempts, ..
-                } => {
-                    if !retry_is_allowed(
-                        transfer.finalized,
-                        transfer.snapshot.status,
-                        *attempts,
-                        error.retryable,
-                    ) || transfer.cancellation.is_cancelled()
-                    {
-                        return None;
+        let retry = self
+            .file_transfers
+            .get_mut(&transfer_id)
+            .and_then(|transfer| {
+                let attempts = match &mut transfer.role {
+                    ManagedFileTransferRole::Outgoing {
+                        started, attempts, ..
                     }
-                    *started = false;
-                    *attempts
-                }
-            };
-            transfer.snapshot.status = FileTransferStatus::Connecting;
-            transfer.snapshot.current_path.clear();
-            transfer.snapshot.error.clear();
-            Some((transfer.snapshot.direction, attempts))
-        });
+                    | ManagedFileTransferRole::Incoming {
+                        started, attempts, ..
+                    } => {
+                        if !retry_is_allowed(
+                            transfer.finalized,
+                            transfer.snapshot.status,
+                            *attempts,
+                            error.retryable,
+                        ) || transfer.cancellation.is_cancelled()
+                        {
+                            return None;
+                        }
+                        *started = false;
+                        *attempts
+                    }
+                };
+                transfer.snapshot.status = FileTransferStatus::Connecting;
+                transfer.snapshot.current_path.clear();
+                transfer.snapshot.error.clear();
+                Some((transfer.snapshot.direction, attempts))
+            });
         let Some((direction, generation)) = retry else {
             return false;
         };
@@ -205,11 +215,7 @@ impl Engine {
         true
     }
 
-    fn schedule_incoming_transfer_deadline(
-        &self,
-        transfer_id: FileTransferId,
-        generation: u8,
-    ) {
+    fn schedule_incoming_transfer_deadline(&self, transfer_id: FileTransferId, generation: u8) {
         let event_tx = self.event_tx.clone();
         tokio::task::spawn_local(async move {
             sleep(INCOMING_TRANSFER_DEADLINE).await;
@@ -219,30 +225,29 @@ impl Engine {
         });
     }
 
-    fn handle_incoming_transfer_deadline(
-        &mut self,
-        transfer_id: FileTransferId,
-        generation: u8,
-    ) {
-        let expired = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            let ManagedFileTransferRole::Incoming {
-                destination,
-                started,
-                attempts,
-                ..
-            } = &transfer.role
-            else {
-                return false;
-            };
-            incoming_deadline_is_current(
-                transfer.finalized,
-                transfer.snapshot.status,
-                destination.is_some(),
-                *started,
-                *attempts,
-                generation,
-            )
-        });
+    fn handle_incoming_transfer_deadline(&mut self, transfer_id: FileTransferId, generation: u8) {
+        let expired = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                let ManagedFileTransferRole::Incoming {
+                    destination,
+                    started,
+                    attempts,
+                    ..
+                } = &transfer.role
+                else {
+                    return false;
+                };
+                incoming_deadline_is_current(
+                    transfer.finalized,
+                    transfer.snapshot.status,
+                    destination.is_some(),
+                    *started,
+                    *attempts,
+                    generation,
+                )
+            });
         if expired {
             let error = "timed out waiting for the sender to start the file transfer".to_owned();
             self.notify_file_failure(transfer_id, &error);
@@ -258,14 +263,6 @@ fn outgoing_accept_is_allowed(
     started: bool,
 ) -> bool {
     !finalized && !is_terminal_status(status) && !accepted && !started
-}
-
-fn incoming_drop_is_allowed(
-    finalized: bool,
-    status: FileTransferStatus,
-    started: bool,
-) -> bool {
-    !finalized && status == FileTransferStatus::WaitingForDrop && !started
 }
 
 fn retry_is_allowed(
@@ -342,24 +339,18 @@ mod file_transfer_retry_tests {
     }
 
     #[test]
-    fn terminal_events_cannot_be_accepted_or_dropped() {
+    fn terminal_events_cannot_be_accepted() {
         for status in [
             FileTransferStatus::Completed,
             FileTransferStatus::Failed,
             FileTransferStatus::Cancelled,
         ] {
             assert!(!outgoing_accept_is_allowed(false, status, false, false));
-            assert!(!incoming_drop_is_allowed(false, status, false));
         }
         assert!(outgoing_accept_is_allowed(
             false,
             FileTransferStatus::Preparing,
             false,
-            false
-        ));
-        assert!(incoming_drop_is_allowed(
-            false,
-            FileTransferStatus::WaitingForDrop,
             false
         ));
     }

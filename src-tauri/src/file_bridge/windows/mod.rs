@@ -5,7 +5,7 @@ mod native_clipboard;
 use std::{
     path::PathBuf,
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
@@ -21,13 +21,12 @@ use windows::Win32::{
 
 use crate::model::Edge;
 use drag_cancel::DRAG_CANCEL_TIMER_ID;
-use edge_drop::{DRAG_RELEASE_TIMER_ID, THREAD_WAKE_MESSAGE, WindowsHost, left_button_is_down};
+use edge_drop::{THREAD_WAKE_MESSAGE, WindowsHost};
 use native_clipboard::{
     clipboard_state, read_clipboard_snapshot, set_clipboard_paths, validate_local_paths,
 };
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-const DRAG_RELEASE_LATCH_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(super) fn current_clipboard_state() -> Result<(u64, bool), String> {
     clipboard_state()
@@ -78,9 +77,6 @@ pub enum WindowsFileEvent {
     },
     DragCancelled {
         edge: Edge,
-    },
-    DragButtonReleased {
-        transfer_id: String,
     },
     Failure {
         context: &'static str,
@@ -163,27 +159,6 @@ impl WindowsFileBridge {
         receive_reply(reply_rx)
     }
 
-    pub fn arm_drag_release_latch(&self, transfer_id: &str) -> Result<(), WindowsFileBridgeError> {
-        let (reply_tx, reply_rx) = bounded(1);
-        self.enqueue(Command::ArmDragReleaseLatch(
-            transfer_id.to_owned(),
-            reply_tx,
-        ))?;
-        receive_reply(reply_rx)
-    }
-
-    pub fn cancel_drag_release_latch(
-        &self,
-        transfer_id: &str,
-    ) -> Result<(), WindowsFileBridgeError> {
-        let (reply_tx, reply_rx) = bounded(1);
-        self.enqueue(Command::CancelDragReleaseLatch(
-            transfer_id.to_owned(),
-            reply_tx,
-        ))?;
-        receive_reply(reply_rx)
-    }
-
     pub fn try_recv(&self) -> Result<Option<WindowsFileEvent>, WindowsFileBridgeError> {
         match self.event_rx.try_recv() {
             Ok(event) => Ok(Some(event)),
@@ -239,8 +214,6 @@ enum Command {
     ConfigureEdges(ActiveEdges, Sender<Result<(), String>>),
     ScanClipboard,
     SetClipboardPaths(Vec<PathBuf>, Sender<Result<(), String>>),
-    ArmDragReleaseLatch(String, Sender<Result<(), String>>),
-    CancelDragReleaseLatch(String, Sender<Result<(), String>>),
     Shutdown(Sender<()>),
 }
 
@@ -281,9 +254,6 @@ fn run_worker(
                     break;
                 }
             }
-            WM_TIMER if message.wParam.0 == DRAG_RELEASE_TIMER_ID => {
-                worker.poll_drag_release_latch();
-            }
             WM_TIMER if message.wParam.0 == DRAG_CANCEL_TIMER_ID => {
                 worker.host.poll_drag_handoff();
             }
@@ -307,7 +277,6 @@ struct Worker {
     active_edges: ActiveEdges,
     event_tx: Sender<WindowsFileEvent>,
     suppress_clipboard: Option<u64>,
-    drag_release_latch: DragReleaseLatch,
 }
 
 impl Worker {
@@ -318,7 +287,6 @@ impl Worker {
             active_edges,
             event_tx,
             suppress_clipboard: None,
-            drag_release_latch: DragReleaseLatch::default(),
         })
     }
 
@@ -340,14 +308,6 @@ impl Worker {
                     });
                     let _ = reply.send(result);
                 }
-                Ok(Command::ArmDragReleaseLatch(transfer_id, reply)) => {
-                    let result = self.arm_drag_release_latch(transfer_id);
-                    let _ = reply.send(result);
-                }
-                Ok(Command::CancelDragReleaseLatch(transfer_id, reply)) => {
-                    self.cancel_drag_release_latch(&transfer_id);
-                    let _ = reply.send(Ok(()));
-                }
                 Ok(Command::Shutdown(reply)) => {
                     let _ = reply.send(());
                     return false;
@@ -361,55 +321,6 @@ impl Worker {
     fn refresh_edge_windows(&mut self) {
         if let Err(message) = self.host.configure_edges(self.active_edges, &self.event_tx) {
             self.failure("refresh edge windows", message);
-        }
-    }
-
-    fn arm_drag_release_latch(&mut self, transfer_id: String) -> Result<(), String> {
-        crate::diagnostics::event(
-            "win.release_latch_armed",
-            serde_json::json!({"transfer_id":transfer_id, "left_button_down":left_button_is_down()}),
-        );
-        self.drag_release_latch.arm(transfer_id, Instant::now());
-        if let Err(error) = self.host.start_drag_release_polling() {
-            self.drag_release_latch.clear();
-            return Err(error);
-        }
-        self.poll_drag_release_latch();
-        Ok(())
-    }
-
-    fn cancel_drag_release_latch(&mut self, transfer_id: &str) {
-        if self.drag_release_latch.cancel(transfer_id) {
-            self.host.stop_drag_release_polling();
-        }
-    }
-
-    fn poll_drag_release_latch(&mut self) {
-        match self
-            .drag_release_latch
-            .poll(Instant::now(), left_button_is_down())
-        {
-            DragReleasePoll::Released(transfer_id) => {
-                crate::diagnostics::event(
-                    "win.drag_button_released",
-                    serde_json::json!({"transfer_id":transfer_id}),
-                );
-                self.host.stop_drag_release_polling();
-                let _ = self
-                    .event_tx
-                    .send(WindowsFileEvent::DragButtonReleased { transfer_id });
-            }
-            DragReleasePoll::TimedOut => {
-                crate::diagnostics::event(
-                    "win.release_latch_timeout",
-                    serde_json::json!({"left_button_down":left_button_is_down()}),
-                );
-                self.host.stop_drag_release_polling();
-            }
-            DragReleasePoll::Idle => {
-                self.host.stop_drag_release_polling();
-            }
-            DragReleasePoll::Waiting => {}
         }
     }
 
@@ -441,65 +352,6 @@ impl Worker {
     }
 }
 
-#[derive(Default)]
-struct DragReleaseLatch {
-    pending: Option<PendingDragRelease>,
-}
-
-struct PendingDragRelease {
-    transfer_id: String,
-    deadline: Instant,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum DragReleasePoll {
-    Idle,
-    Waiting,
-    Released(String),
-    TimedOut,
-}
-
-impl DragReleaseLatch {
-    fn arm(&mut self, transfer_id: String, now: Instant) {
-        self.pending = Some(PendingDragRelease {
-            transfer_id,
-            deadline: now + DRAG_RELEASE_LATCH_TIMEOUT,
-        });
-    }
-
-    fn cancel(&mut self, transfer_id: &str) -> bool {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.transfer_id == transfer_id)
-        {
-            self.pending = None;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn clear(&mut self) {
-        self.pending = None;
-    }
-
-    fn poll(&mut self, now: Instant, left_button_down: bool) -> DragReleasePoll {
-        let Some(pending) = self.pending.as_ref() else {
-            return DragReleasePoll::Idle;
-        };
-        if now >= pending.deadline {
-            self.pending = None;
-            return DragReleasePoll::TimedOut;
-        }
-        if left_button_down {
-            return DragReleasePoll::Waiting;
-        }
-        let pending = self.pending.take().expect("pending latch disappeared");
-        DragReleasePoll::Released(pending.transfer_id)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,41 +363,5 @@ mod tests {
         assert!(edges.contains(Edge::Bottom));
         assert!(!edges.contains(Edge::Right));
         assert!(!edges.contains(Edge::Top));
-    }
-
-    #[test]
-    fn drag_release_latch_emits_once_after_button_up() {
-        let now = Instant::now();
-        let mut latch = DragReleaseLatch::default();
-        latch.arm("transfer-1".to_owned(), now);
-        assert_eq!(latch.poll(now, true), DragReleasePoll::Waiting);
-        assert_eq!(
-            latch.poll(now + Duration::from_millis(1), false),
-            DragReleasePoll::Released("transfer-1".to_owned())
-        );
-        assert_eq!(latch.poll(now, false), DragReleasePoll::Idle);
-    }
-
-    #[test]
-    fn drag_release_latch_only_cancels_the_matching_transfer() {
-        let now = Instant::now();
-        let mut latch = DragReleaseLatch::default();
-        latch.arm("transfer-1".to_owned(), now);
-        assert!(!latch.cancel("transfer-2"));
-        assert_eq!(latch.poll(now, true), DragReleasePoll::Waiting);
-        assert!(latch.cancel("transfer-1"));
-        assert_eq!(latch.poll(now, false), DragReleasePoll::Idle);
-    }
-
-    #[test]
-    fn drag_release_latch_clears_on_timeout() {
-        let now = Instant::now();
-        let mut latch = DragReleaseLatch::default();
-        latch.arm("transfer-1".to_owned(), now);
-        assert_eq!(
-            latch.poll(now + DRAG_RELEASE_LATCH_TIMEOUT, false),
-            DragReleasePoll::TimedOut
-        );
-        assert_eq!(latch.poll(now, false), DragReleasePoll::Idle);
     }
 }

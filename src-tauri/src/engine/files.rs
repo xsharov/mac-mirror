@@ -1,7 +1,8 @@
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::{
-    file_bridge::{FileBridgeEvent, PromiseDestination},
+    file_bridge::FileBridgeEvent,
     file_transfer::NormalizedRelativePath,
     protocol::{FileOfferItem, FileTransferTrigger as WireFileTransferTrigger},
 };
@@ -24,7 +25,6 @@ pub enum FileTransferTrigger {
 #[serde(rename_all = "camelCase")]
 pub enum FileTransferStatus {
     Preparing,
-    WaitingForDrop,
     Connecting,
     Transferring,
     Completed,
@@ -72,13 +72,11 @@ enum ManagedFileTransferRole {
     Incoming {
         items: Vec<FileOfferItem>,
         destination: Option<PathBuf>,
-        promises: Vec<PromiseDestination>,
-        native_drag_started: bool,
         started: bool,
         attempts: u8,
+        shelf_updated_at: Option<Instant>,
     },
 }
-
 
 include!("files/manager.rs");
 include!("files/handoff.rs");
@@ -87,4 +85,6 @@ include!("files/inbound.rs");
 include!("files/completion.rs");
 include!("files/state.rs");
 include!("files/clipboard.rs");
+include!("files/shelf.rs");
+include!("files/shelf_reopen.rs");
 include!("files/helpers.rs");

@@ -14,7 +14,7 @@
     const signature = JSON.stringify(transfers);
     if (signature === state.transferSignature) return;
     state.transferSignature = signature;
-    const activeStates = new Set(["preparing", "waiting-for-drop", "connecting", "transferring"]);
+    const activeStates = new Set(["preparing", "connecting", "transferring"]);
     const activeCount = transfers.filter((transfer) => activeStates.has(transfer.status)).length;
     elements.transferSummary.textContent = activeCount
       ? `${activeCount} active`
@@ -36,6 +36,7 @@
           ? Math.min(100, Math.max(0, transfer.bytesDone / transfer.totalBytes * 100))
           : 0;
       const outgoing = transfer.direction === "send" || transfer.direction === "outgoing";
+      const canOpenShelf = !outgoing && transfer.trigger === "drag-drop" && transfer.destination;
       const direction = outgoing ? "Sending to" : "Receiving from";
       const detail = failed
         ? transfer.error || "Transfer failed"
@@ -60,6 +61,7 @@
           <div class="transfer-meta">
             <span title="${escapeHtml(transfer.currentPath || detail)}">${escapeHtml(transfer.currentPath || detail)}</span>
             <strong>${escapeHtml(detail)}</strong>
+            ${canOpenShelf ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="open-shelf" data-id="${escapeHtml(transfer.id)}">Open files</button>` : ""}
             ${active ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="cancel" data-id="${escapeHtml(transfer.id)}">Cancel</button>` : ""}
           </div>
         </article>`;

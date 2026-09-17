@@ -119,56 +119,17 @@ fn schedule_partial_cleanup(
     }
 }
 
-fn offered_receive_roots(
-    items: &[FileOfferItem],
-    promises: &[PromiseDestination],
-) -> Vec<crate::file_transfer::OfferedRoot> {
+fn offered_receive_roots(items: &[FileOfferItem]) -> Vec<crate::file_transfer::OfferedRoot> {
     items
         .iter()
-        .enumerate()
-        .map(|(index, item)| crate::file_transfer::OfferedRoot {
+        .map(|item| crate::file_transfer::OfferedRoot {
             name: item.name.clone(),
             is_directory: item.is_directory,
             size: item.size,
-            destination_name: promises
-                .get(index)
-                .and_then(|promise| promise.destination_path.file_name())
-                .and_then(|name| name.to_str())
-                .map(str::to_owned),
+            destination_name: None,
         })
         .collect()
 }
-
-fn finder_drop_destination(
-    transfer_id: &str,
-    item_count: usize,
-    destinations: &[PromiseDestination],
-) -> Option<PathBuf> {
-    if destinations.len() != item_count || destinations.is_empty() {
-        return None;
-    }
-    let parent = destinations
-        .first()?
-        .destination_path
-        .parent()?
-        .to_path_buf();
-    let mut names = HashSet::new();
-    for (index, destination) in destinations.iter().enumerate() {
-        if destination.promise_id != format!("{transfer_id}:{index}")
-            || !destination.destination_path.is_absolute()
-            || destination.destination_path.parent() != Some(parent.as_path())
-        {
-            return None;
-        }
-        let name = destination.destination_path.file_name()?.to_str()?;
-        NormalizedRelativePath::parse(name.to_owned()).ok()?;
-        if name.contains('/') || !names.insert(name.to_lowercase()) {
-            return None;
-        }
-    }
-    Some(parent)
-}
-
 fn quick_offer_items(paths: &[PathBuf]) -> Result<Vec<FileOfferItem>, String> {
     if paths.is_empty() || paths.len() > 4096 {
         return Err("select between 1 and 4096 files or folders".to_owned());
@@ -278,68 +239,4 @@ fn is_terminal_status(status: FileTransferStatus) -> bool {
 
 fn bounded_transfer_reason(reason: String) -> String {
     reason.chars().take(MAX_TRANSFER_REASON_CHARS).collect()
-}
-
-#[cfg(test)]
-mod finder_drop_tests {
-    use super::*;
-
-    #[test]
-    fn finder_collision_names_are_accepted_and_passed_to_receiver() {
-        let parent = std::env::temp_dir().join("mac-mirror-drop-test");
-        let items = vec![
-            FileOfferItem {
-                name: "report.txt".to_owned(),
-                is_directory: false,
-                size: Some(4),
-            },
-            FileOfferItem {
-                name: "Photos".to_owned(),
-                is_directory: true,
-                size: None,
-            },
-        ];
-        let destinations = vec![
-            PromiseDestination {
-                promise_id: "transfer:0".to_owned(),
-                destination_path: parent.join("report 2.txt"),
-            },
-            PromiseDestination {
-                promise_id: "transfer:1".to_owned(),
-                destination_path: parent.join("Photos 2"),
-            },
-        ];
-
-        assert_eq!(
-            finder_drop_destination("transfer", items.len(), &destinations),
-            Some(parent)
-        );
-        let offered = offered_receive_roots(&items, &destinations);
-        assert_eq!(offered[0].name, "report.txt");
-        assert_eq!(offered[0].destination_name.as_deref(), Some("report 2.txt"));
-        assert_eq!(offered[1].name, "Photos");
-        assert_eq!(offered[1].destination_name.as_deref(), Some("Photos 2"));
-    }
-
-    #[test]
-    fn finder_drop_rejects_mismatched_promises_or_duplicate_names() {
-        let parent = std::env::temp_dir().join("mac-mirror-drop-test");
-        let mut destinations = vec![
-            PromiseDestination {
-                promise_id: "transfer:0".to_owned(),
-                destination_path: parent.join("one.txt"),
-            },
-            PromiseDestination {
-                promise_id: "transfer:1".to_owned(),
-                destination_path: parent.join("ONE.txt"),
-            },
-        ];
-        assert!(finder_drop_destination("transfer", 2, &destinations).is_none());
-        destinations[1].destination_path = parent.join("two.txt");
-        destinations[1].promise_id = "other-transfer:1".to_owned();
-        assert!(finder_drop_destination("transfer", 2, &destinations).is_none());
-        destinations[1].promise_id = "transfer:1".to_owned();
-        destinations[1].destination_path = parent.join("other-folder").join("two.txt");
-        assert!(finder_drop_destination("transfer", 2, &destinations).is_none());
-    }
 }

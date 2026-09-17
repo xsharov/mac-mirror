@@ -1,6 +1,6 @@
 [package]
 name = "mac-mirror"
-version = "0.1.26"
+version = "0.1.34"
 description = "Control a Mac and mirror its audio over a local network"
 edition = "2024"
 license = "GPL-3.0-or-later"
@@ -81,16 +81,21 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "block2",
   "NSApplication",
   "NSColor",
+  "NSCell",
+  "NSControl",
+  "NSFont",
   "NSDragging",
   "NSDraggingItem",
   "NSDraggingSession",
   "NSEvent",
-  "NSFilePromiseProvider",
   "NSGraphics",
   "NSGraphicsContext",
   "NSImage",
   "NSPasteboard",
   "NSResponder",
+  "NSScrollView",
+  "NSTextField",
+  "NSTextFieldCell",
   "NSView",
   "NSWindow",
   "NSWorkspace"

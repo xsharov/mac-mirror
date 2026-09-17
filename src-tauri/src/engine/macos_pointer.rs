@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use core_graphics::{
@@ -12,12 +11,6 @@ use foreign_types::ForeignType;
 use input_event::{BTN_BACK, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Event, PointerEvent};
 
 use super::pointer_motion::{Bounds, Point, PointerMotion, click_count};
-
-static PRIMARY_EVENT_NUMBER: AtomicI64 = AtomicI64::new(0);
-
-pub(crate) fn remote_primary_mouse_event_number() -> i64 {
-    PRIMARY_EVENT_NUMBER.load(Ordering::Acquire)
-}
 
 pub(super) struct MacPointer {
     source: CGEventSource,
@@ -139,15 +132,9 @@ impl MacPointer {
                 };
                 let number = if down {
                     self.event_number = self.event_number.wrapping_add(1).max(1);
-                    if button == BTN_LEFT {
-                        PRIMARY_EVENT_NUMBER.store(self.event_number, Ordering::Release);
-                    }
                     self.buttons.insert(button, self.event_number);
                     self.event_number
                 } else {
-                    if button == BTN_LEFT {
-                        PRIMARY_EVENT_NUMBER.store(0, Ordering::Release);
-                    }
                     self.buttons.remove(&button).unwrap_or(self.event_number)
                 };
                 let point = if self.linear {

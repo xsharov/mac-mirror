@@ -2,13 +2,10 @@
 mod clipboard_poll;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(all(test, not(target_os = "macos")))]
-#[path = "macos/test_support.rs"]
-mod macos_state_tests;
 #[cfg(windows)]
 mod windows;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::{model::Edge, protocol::FileOfferItem};
 
@@ -97,12 +94,12 @@ impl ClipboardGenerationArbiter {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug)]
-pub struct PromiseDestination {
-    pub promise_id: String,
-    pub destination_path: PathBuf,
+pub struct FileShelfItem {
+    pub display_name: String,
+    pub is_directory: bool,
 }
-
 #[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Debug)]
 pub enum FileBridgeEvent {
@@ -116,20 +113,6 @@ pub enum FileBridgeEvent {
     },
     DragCancelled {
         edge: Edge,
-    },
-    DragButtonReleased {
-        transfer_id: String,
-    },
-    RemoteDragDropped {
-        transfer_id: String,
-        destinations: Vec<PromiseDestination>,
-    },
-    RemoteDragCancelled {
-        transfer_id: String,
-    },
-    RemoteDragFailed {
-        transfer_id: String,
-        error: String,
     },
     Failure(String),
 }
@@ -148,7 +131,7 @@ pub struct FileBridge {
 }
 
 impl FileBridge {
-    pub const fn supports_native_drag(&self) -> bool {
+    pub const fn supports_file_shelf(&self) -> bool {
         cfg!(target_os = "macos")
     }
 
@@ -215,34 +198,6 @@ impl FileBridge {
         }
     }
 
-    pub fn arm_drag_release_latch(&self, transfer_id: &str) -> Result<(), String> {
-        #[cfg(windows)]
-        {
-            self.inner
-                .arm_drag_release_latch(transfer_id)
-                .map_err(|error| error.to_string())
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = transfer_id;
-            Ok(())
-        }
-    }
-
-    pub fn cancel_drag_release_latch(&self, transfer_id: &str) -> Result<(), String> {
-        #[cfg(windows)]
-        {
-            self.inner
-                .cancel_drag_release_latch(transfer_id)
-                .map_err(|error| error.to_string())
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = transfer_id;
-            Ok(())
-        }
-    }
-
     pub fn scan_clipboard(&mut self) -> Result<(), String> {
         #[cfg(windows)]
         {
@@ -287,86 +242,73 @@ impl FileBridge {
         }
     }
 
-    pub fn begin_drag(&self, transfer_id: &str, items: &[FileOfferItem]) -> Result<(), String> {
+    pub fn show_file_shelf(
+        &self,
+        transfer_id: &str,
+        items: &[FileOfferItem],
+    ) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
             let items = items
                 .iter()
-                .enumerate()
-                .map(|(index, item)| macos::DragItem {
-                    promise_id: format!("{transfer_id}:{index}"),
+                .map(|item| FileShelfItem {
                     display_name: item.name.clone(),
-                    content_type: if item.is_directory {
-                        "public.folder".to_owned()
-                    } else {
-                        "public.data".to_owned()
-                    },
                     is_directory: item.is_directory,
                 })
-                .collect();
-            self.inner.begin_drag(macos::DragOffer {
-                drag_id: transfer_id.to_owned(),
-                items,
-            })
+                .collect::<Vec<_>>();
+            self.inner.show_file_shelf(transfer_id, &items)
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (transfer_id, items);
-            Err("native Finder drag is only available on macOS".to_owned())
+            Err("incoming file windows are only available on macOS".to_owned())
         }
     }
 
-    pub fn complete_promise(
+    pub fn update_file_shelf(
         &self,
         transfer_id: &str,
-        promise_id: &str,
-        destination: &Path,
+        completed_bytes: u64,
+        total_bytes: u64,
     ) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
             self.inner
-                .complete_promise(transfer_id, promise_id, destination)
+                .update_file_shelf(transfer_id, completed_bytes, total_bytes)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (transfer_id, promise_id, destination);
+            let _ = (transfer_id, completed_bytes, total_bytes);
             Ok(())
         }
     }
 
-    pub fn fail_promise(
-        &self,
-        transfer_id: &str,
-        promise_id: &str,
-        destination: &Path,
-        error: &str,
-    ) -> Result<(), String> {
+    pub fn complete_file_shelf(&self, transfer_id: &str, paths: &[PathBuf]) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
-            self.inner
-                .fail_promise(transfer_id, promise_id, destination, error)
+            self.inner.complete_file_shelf(transfer_id, paths)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (transfer_id, promise_id, destination, error);
-            Ok(())
+            let _ = (transfer_id, paths);
+            Err("incoming file windows are only available on macOS".to_owned())
         }
     }
 
-    pub fn cancel_drag(&self, transfer_id: &str, error: &str) {
+    pub fn fail_file_shelf(&self, transfer_id: &str, error: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
-            let _ = self.inner.fail_drag(transfer_id, error);
+            self.inner.fail_file_shelf(transfer_id, error)
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (transfer_id, error);
+            Ok(())
         }
     }
-
     pub fn shutdown(&self) {
         #[cfg(target_os = "macos")]
-        self.inner.shutdown("application is shutting down");
+        self.inner.shutdown();
     }
 
     pub fn try_recv(&mut self) -> Result<Option<FileBridgeEvent>, String> {
@@ -379,11 +321,6 @@ impl FileBridge {
         }
         #[cfg(target_os = "macos")]
         {
-            if let Some(event) = self.inner.try_recv_event() {
-                if let Some(event) = map_macos_event(event) {
-                    return Ok(Some(event));
-                }
-            }
             if let Some(snapshot) = self.clipboard_poll.poll(self.last_clipboard_change)?
                 && self.last_clipboard_change != Some(snapshot.generation)
             {
@@ -420,9 +357,6 @@ fn map_windows_event(event: windows::WindowsFileEvent) -> FileBridgeEvent {
         }
         windows::WindowsFileEvent::DragCancelled { edge } => {
             FileBridgeEvent::DragCancelled { edge }
-        }
-        windows::WindowsFileEvent::DragButtonReleased { transfer_id } => {
-            FileBridgeEvent::DragButtonReleased { transfer_id }
         }
         windows::WindowsFileEvent::Failure {
             context,
@@ -496,37 +430,5 @@ mod tests {
             ClipboardContentKind::Regular
         ));
         assert!(arbiter.observe(ClipboardGeneration::new(0), ClipboardContentKind::Files));
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn map_macos_event(event: macos::MacFileBridgeEvent) -> Option<FileBridgeEvent> {
-    match event {
-        macos::MacFileBridgeEvent::Started { .. } => None,
-        macos::MacFileBridgeEvent::Dropped {
-            drag_id,
-            destinations,
-        } => Some(FileBridgeEvent::RemoteDragDropped {
-            transfer_id: drag_id,
-            destinations: destinations
-                .into_iter()
-                .map(|destination| PromiseDestination {
-                    promise_id: destination.promise_id,
-                    destination_path: destination.destination_path,
-                })
-                .collect(),
-        }),
-        macos::MacFileBridgeEvent::Cancelled { drag_id } => {
-            Some(FileBridgeEvent::RemoteDragCancelled {
-                transfer_id: drag_id,
-            })
-        }
-        macos::MacFileBridgeEvent::Ended { .. } => None,
-        macos::MacFileBridgeEvent::Failed { drag_id, error, .. } => {
-            Some(FileBridgeEvent::RemoteDragFailed {
-                transfer_id: drag_id,
-                error,
-            })
-        }
     }
 }

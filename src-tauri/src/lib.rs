@@ -192,6 +192,19 @@ fn cancel_file_transfer(
 }
 
 #[tauri::command]
+async fn open_file_shelf(
+    transfer_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.request(|reply| engine::EngineCommand::OpenFileShelf(transfer_id, reply))
+    })
+    .await
+    .map_err(|error| error.to_string())??
+}
+
+#[tauri::command]
 fn request_permissions() -> permissions::PermissionState {
     permissions::request()
 }
@@ -262,6 +275,7 @@ pub fn run() {
             update_settings,
             release_capture,
             cancel_file_transfer,
+            open_file_shelf,
             request_permissions,
             get_permissions,
             list_monitors,

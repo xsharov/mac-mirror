@@ -3,15 +3,15 @@ impl Engine {
         let Some(transfer) = self.file_transfers.get_mut(&progress.transfer_id) else {
             return;
         };
-        if is_terminal_status(transfer.snapshot.status) {
+        if transfer.finalized || is_terminal_status(transfer.snapshot.status) {
             return;
         }
         transfer.snapshot.status = match progress.stage {
             TransferStage::Preparing => FileTransferStatus::Preparing,
             TransferStage::Transferring => FileTransferStatus::Transferring,
-            TransferStage::Completed => FileTransferStatus::Completed,
-            TransferStage::Failed => FileTransferStatus::Failed,
-            TransferStage::Cancelled => FileTransferStatus::Cancelled,
+            TransferStage::Completed | TransferStage::Failed | TransferStage::Cancelled => {
+                transfer.snapshot.status
+            }
         };
         transfer.snapshot.bytes_done = progress.bytes_transferred;
         transfer.snapshot.total_bytes = progress.total_bytes;
@@ -21,6 +21,23 @@ impl Engine {
             .unwrap_or_default();
         if let Some(message) = progress.message {
             transfer.snapshot.error = message;
+        }
+        if transfer.snapshot.trigger == FileTransferTrigger::DragDrop
+            && let ManagedFileTransferRole::Incoming {
+                shelf_updated_at, ..
+            } = &mut transfer.role
+            && shelf_updated_at.is_none_or(|last| last.elapsed() >= Duration::from_millis(100))
+            && let Some(bridge) = self.file_bridge.as_ref()
+        {
+            *shelf_updated_at = Some(Instant::now());
+            if let Err(error) = bridge.update_file_shelf(
+                &progress.transfer_id.to_string(),
+                progress.bytes_transferred,
+                progress.total_bytes,
+            ) {
+                self.notify_file_failure(progress.transfer_id, &error);
+                self.fail_file_transfer(progress.transfer_id, error);
+            }
         }
     }
 
@@ -33,6 +50,10 @@ impl Engine {
             return;
         };
         if transfer.finalized {
+            return;
+        }
+        if transfer.cancellation.is_cancelled() {
+            self.cancel_file_transfer_id(transfer_id, false);
             return;
         }
         match transfer.snapshot.status {
@@ -89,51 +110,6 @@ impl Engine {
         }
     }
 
-    async fn handle_remote_file_drop(
-        &mut self,
-        transfer_id: &str,
-        destinations: Vec<PromiseDestination>,
-    ) {
-        let Some(id) = self.file_transfer_id(transfer_id) else {
-            return;
-        };
-        let active = self.file_transfers.get(&id).is_some_and(|transfer| {
-            transfer.snapshot.direction == FileTransferDirection::Incoming
-                && transfer.snapshot.trigger == FileTransferTrigger::DragDrop
-                && matches!(
-                    transfer.role,
-                    ManagedFileTransferRole::Incoming { started, .. }
-                        if incoming_drop_is_allowed(
-                            transfer.finalized,
-                            transfer.snapshot.status,
-                            started,
-                        )
-                )
-        });
-        if !active {
-            return;
-        }
-        let destination = self.file_transfers.get_mut(&id).and_then(|transfer| {
-            let ManagedFileTransferRole::Incoming {
-                items, promises, ..
-            } = &mut transfer.role
-            else {
-                return None;
-            };
-            let parent = finder_drop_destination(transfer_id, items.len(), &destinations)?;
-            *promises = destinations;
-            Some(parent)
-        });
-        match destination {
-            Some(destination) => self.accept_incoming_file_transfer(id, destination).await,
-            None => {
-                let error = "Finder returned inconsistent drop destinations".to_owned();
-                self.notify_file_failure(id, &error);
-                self.fail_file_transfer(id, error);
-            }
-        }
-    }
-
     async fn accept_incoming_file_transfer(
         &mut self,
         transfer_id: FileTransferId,
@@ -155,10 +131,7 @@ impl Engine {
                 else {
                     return None;
                 };
-                let expected_status = match transfer.snapshot.trigger {
-                    FileTransferTrigger::Clipboard => FileTransferStatus::Connecting,
-                    FileTransferTrigger::DragDrop => FileTransferStatus::WaitingForDrop,
-                };
+                let expected_status = FileTransferStatus::Connecting;
                 if *started || slot.is_some() || transfer.snapshot.status != expected_status {
                     return None;
                 }
@@ -230,15 +203,13 @@ impl Engine {
         {
             return;
         }
-        self.release_remote_drag_button(transfer_id);
         let details = self.file_transfers.get_mut(&transfer_id).map(|transfer| {
             let cleanup = match &transfer.role {
                 ManagedFileTransferRole::Incoming {
                     items,
-                    promises,
                     destination: Some(destination),
                     ..
-                } => Some((destination.clone(), offered_receive_roots(items, promises))),
+                } => Some((destination.clone(), offered_receive_roots(items))),
                 _ => None,
             };
             transfer.cancellation.cancel();
@@ -254,9 +225,6 @@ impl Engine {
             )
         });
         if let Some((peer_id, session_id, trigger, direction, cleanup)) = details {
-            if let Some(bridge) = self.file_bridge.as_ref() {
-                let _ = bridge.cancel_drag_release_latch(&transfer_id.to_string());
-            }
             if notify {
                 self.send_control(
                     peer_id,
@@ -267,11 +235,11 @@ impl Engine {
                 );
             }
             if trigger == FileTransferTrigger::DragDrop
+                && direction == FileTransferDirection::Incoming
                 && let Some(bridge) = self.file_bridge.as_ref()
             {
-                bridge.cancel_drag(&transfer_id.to_string(), "transfer cancelled");
+                let _ = bridge.fail_file_shelf(&transfer_id.to_string(), "Transfer cancelled");
             }
-            self.fail_file_promises(transfer_id, "transfer cancelled");
             self.clear_deferred_file_paste(transfer_id);
             if direction == FileTransferDirection::Incoming
                 && trigger == FileTransferTrigger::Clipboard
@@ -294,11 +262,13 @@ impl Engine {
         if !active {
             return;
         }
-        self.release_remote_drag_button(transfer_id);
         let drag = self
             .file_transfers
             .get(&transfer_id)
-            .is_some_and(|transfer| transfer.snapshot.trigger == FileTransferTrigger::DragDrop);
+            .is_some_and(|transfer| {
+                transfer.snapshot.trigger == FileTransferTrigger::DragDrop
+                    && transfer.snapshot.direction == FileTransferDirection::Incoming
+            });
         let clipboard = self
             .file_transfers
             .get(&transfer_id)
@@ -312,10 +282,9 @@ impl Engine {
                 .and_then(|transfer| match &transfer.role {
                     ManagedFileTransferRole::Incoming {
                         items,
-                        promises,
                         destination: Some(destination),
                         ..
-                    } => Some((destination.clone(), offered_receive_roots(items, promises))),
+                    } => Some((destination.clone(), offered_receive_roots(items))),
                     _ => None,
                 });
         if let Some(transfer) = self.file_transfers.get_mut(&transfer_id) {
@@ -326,13 +295,9 @@ impl Engine {
                 transfer.snapshot.error = error.clone();
             }
         }
-        if let Some(bridge) = self.file_bridge.as_ref() {
-            let _ = bridge.cancel_drag_release_latch(&transfer_id.to_string());
-        }
         if drag && let Some(bridge) = self.file_bridge.as_ref() {
-            bridge.cancel_drag(&transfer_id.to_string(), &error);
+            let _ = bridge.fail_file_shelf(&transfer_id.to_string(), &error);
         }
-        self.fail_file_promises(transfer_id, &error);
         self.clear_deferred_file_paste(transfer_id);
         if clipboard {
             self.schedule_file_clipboard_cleanup(transfer_id);
@@ -388,9 +353,6 @@ impl Engine {
         if clipboard {
             self.schedule_file_clipboard_cleanup(transfer_id);
         }
-        if let Some(bridge) = self.file_bridge.as_ref() {
-            let _ = bridge.cancel_drag_release_latch(&transfer_id.to_string());
-        }
     }
 
     async fn finish_received_file_transfer(
@@ -428,50 +390,24 @@ impl Engine {
                 }
             }
             FileTransferTrigger::DragDrop => {
-                let promises = match &transfer.role {
-                    ManagedFileTransferRole::Incoming { promises, .. } => promises.clone(),
-                    _ => Vec::new(),
-                };
-                let mut errors = Vec::new();
-                if let Some(bridge) = self.file_bridge.as_ref() {
-                    for promise in promises {
-                        if let Err(error) = bridge.complete_promise(
-                            &transfer_id.to_string(),
-                            &promise.promise_id,
-                            &promise.destination_path,
-                        ) {
-                            errors.push(error);
-                        }
+                let result = match &transfer.role {
+                    ManagedFileTransferRole::Incoming { items, .. } => {
+                        shelf_received_paths(&received, items)
                     }
-                } else {
-                    errors.push("native file drag bridge is unavailable".to_owned());
+                    _ => Err("received shelf transfer is not incoming".to_owned()),
                 }
-                if !errors.is_empty() {
-                    self.fail_file_transfer(transfer_id, errors.join("; "));
+                .and_then(|paths| {
+                    self.file_bridge
+                        .as_ref()
+                        .ok_or_else(|| "incoming file window is unavailable".to_owned())?
+                        .complete_file_shelf(&transfer_id.to_string(), &paths)
+                });
+                if let Err(error) = result {
+                    self.fail_file_transfer(transfer_id, error);
                 }
             }
         }
     }
-
-    fn fail_file_promises(&self, transfer_id: FileTransferId, error: &str) {
-        let Some(transfer) = self.file_transfers.get(&transfer_id) else {
-            return;
-        };
-        let ManagedFileTransferRole::Incoming { promises, .. } = &transfer.role else {
-            return;
-        };
-        if let Some(bridge) = self.file_bridge.as_ref() {
-            for promise in promises {
-                let _ = bridge.fail_promise(
-                    &transfer_id.to_string(),
-                    &promise.promise_id,
-                    &promise.destination_path,
-                    error,
-                );
-            }
-        }
-    }
-
     fn reject_file_offer(&self, peer_id: DeviceId, binding: &TransferBinding, reason: &str) {
         self.send_control(
             peer_id,
