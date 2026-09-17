@@ -9,7 +9,12 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-npm.cmd run build -- --bundles nsis
+node.exe scripts/bump-version.mjs
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
+npm.cmd run build -- --bundles nsis @args
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
