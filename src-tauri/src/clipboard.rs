@@ -7,6 +7,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, bounde
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::file_bridge::{ClipboardContentKind, ClipboardObservation};
 use crate::protocol::ClipboardPayload;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -14,8 +15,18 @@ const POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub enum ClipboardCommand {
     SetEnabled(bool),
     Apply(ClipboardPayload),
-    ReadCurrent(Sender<Option<ClipboardPayload>>),
     Shutdown,
+}
+
+pub struct ClipboardEvent {
+    pub payload: ClipboardPayload,
+    pub observation: Option<ClipboardObservation>,
+}
+
+impl ClipboardEvent {
+    pub fn is_current(&self) -> bool {
+        observe_clipboard().is_ok_and(|current| current == self.observation)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -30,7 +41,7 @@ pub enum ClipboardError {
 
 pub struct ClipboardService {
     command_tx: Sender<ClipboardCommand>,
-    event_rx: Receiver<ClipboardPayload>,
+    event_rx: Receiver<ClipboardEvent>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -68,20 +79,12 @@ impl ClipboardService {
         self.send(ClipboardCommand::Apply(payload))
     }
 
-    pub fn try_recv(&self) -> Result<Option<ClipboardPayload>, ClipboardError> {
+    pub fn try_recv(&self) -> Result<Option<ClipboardEvent>, ClipboardError> {
         match self.event_rx.try_recv() {
             Ok(payload) => Ok(Some(payload)),
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(ClipboardError::WorkerStopped),
         }
-    }
-
-    pub fn read_current(&self) -> Result<Option<ClipboardPayload>, ClipboardError> {
-        let (reply_tx, reply_rx) = bounded(1);
-        self.send(ClipboardCommand::ReadCurrent(reply_tx))?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(1))
-            .map_err(|_| ClipboardError::WorkerStopped)
     }
 
     fn send(&self, command: ClipboardCommand) -> Result<(), ClipboardError> {
@@ -102,15 +105,24 @@ impl Drop for ClipboardService {
 
 struct WorkerState {
     enabled: bool,
+    last_observation: Option<ClipboardObservation>,
     last_seen: Option<[u8; 32]>,
     suppressed: Option<[u8; 32]>,
     last_poll: Instant,
 }
 
+impl WorkerState {
+    fn record_applied(&mut self, payload: &ClipboardPayload) {
+        self.suppressed = Some(payload_hash(payload));
+        self.last_observation = None;
+        self.last_seen = None;
+    }
+}
+
 fn run_worker(
     enabled: bool,
     command_rx: Receiver<ClipboardCommand>,
-    event_tx: Sender<ClipboardPayload>,
+    event_tx: Sender<ClipboardEvent>,
     ready_tx: Sender<Result<(), String>>,
 ) {
     let mut clipboard = match Clipboard::new() {
@@ -126,6 +138,7 @@ fn run_worker(
 
     let mut state = WorkerState {
         enabled,
+        last_observation: None,
         last_seen: None,
         suppressed: None,
         last_poll: Instant::now() - POLL_INTERVAL,
@@ -171,6 +184,7 @@ fn handle_command(
         ClipboardCommand::SetEnabled(enabled) => {
             if state.enabled != enabled {
                 state.enabled = enabled;
+                state.last_observation = None;
                 state.last_seen = None;
                 state.suppressed = None;
                 state.last_poll = Instant::now() - POLL_INTERVAL;
@@ -182,16 +196,11 @@ fn handle_command(
                 match apply_payload(clipboard, &payload) {
                     Ok(()) => {
                         let applied = read_payload(clipboard).unwrap_or(payload);
-                        state.suppressed = Some(payload_hash(&applied));
-                        state.last_seen = None;
+                        state.record_applied(&applied);
                     }
                     Err(error) => log::warn!("failed to apply remote clipboard: {error}"),
                 }
             }
-            true
-        }
-        ClipboardCommand::ReadCurrent(reply) => {
-            let _ = reply.send(read_payload(clipboard));
             true
         }
         ClipboardCommand::Shutdown => false,
@@ -200,24 +209,60 @@ fn handle_command(
 
 fn poll_clipboard(
     clipboard: &mut Clipboard,
-    event_tx: &Sender<ClipboardPayload>,
+    event_tx: &Sender<ClipboardEvent>,
     state: &mut WorkerState,
 ) {
-    let Some(payload) = read_payload(clipboard) else {
-        return;
-    };
+    if let Some(event) = read_update(state, observe_clipboard, || read_payload(clipboard)) {
+        let _ = event_tx.send(event);
+    }
+}
+
+fn observe_clipboard() -> Result<Option<ClipboardObservation>, String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        crate::file_bridge::current_clipboard_observation().map(Some)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Ok(None)
+    }
+}
+
+fn read_update(
+    state: &mut WorkerState,
+    mut observe: impl FnMut() -> Result<Option<ClipboardObservation>, String>,
+    read: impl FnOnce() -> Option<ClipboardPayload>,
+) -> Option<ClipboardEvent> {
+    let before = observe().ok()?;
+    if before.is_some() && before == state.last_observation {
+        return None;
+    }
+    if before.is_some_and(|observation| observation.kind == ClipboardContentKind::Files) {
+        state.last_observation = before;
+        state.last_seen = None;
+        state.suppressed = None;
+        return None;
+    }
+    let payload = read()?;
+    if observe().ok()? != before {
+        return None;
+    }
+    state.last_observation = before;
     let hash = payload_hash(&payload);
-    if state.last_seen == Some(hash) {
-        return;
+    if before.is_none() && state.last_seen == Some(hash) {
+        return None;
     }
     state.last_seen = Some(hash);
 
     if state.suppressed == Some(hash) {
         state.suppressed = None;
-        return;
+        return None;
     }
     state.suppressed = None;
-    let _ = event_tx.send(payload);
+    Some(ClipboardEvent {
+        payload,
+        observation: before,
+    })
 }
 
 fn read_payload(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
@@ -287,4 +332,140 @@ fn payload_hash(payload: &ClipboardPayload) -> [u8; 32] {
     let mut hash = [0; 32];
     hash.copy_from_slice(&digest);
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_bridge::ClipboardGeneration;
+
+    fn state() -> WorkerState {
+        WorkerState {
+            enabled: true,
+            last_observation: None,
+            last_seen: None,
+            suppressed: None,
+            last_poll: Instant::now(),
+        }
+    }
+
+    fn observation(generation: u64, kind: ClipboardContentKind) -> ClipboardObservation {
+        ClipboardObservation {
+            generation: ClipboardGeneration::new(generation),
+            kind,
+        }
+    }
+
+    fn read_text(
+        state: &mut WorkerState,
+        observation: ClipboardObservation,
+        text: &str,
+    ) -> Option<ClipboardEvent> {
+        read_update(
+            state,
+            || Ok(Some(observation)),
+            || Some(ClipboardPayload::Text(text.to_owned())),
+        )
+    }
+
+    #[test]
+    fn unchanged_generation_does_not_read_payload_again() {
+        let mut state = state();
+        let generation = observation(1, ClipboardContentKind::Regular);
+        assert!(read_text(&mut state, generation, "hello").is_some());
+        assert!(
+            read_update(
+                &mut state,
+                || Ok(Some(generation)),
+                || panic!("unchanged clipboard payload must not be read"),
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn changed_generation_during_read_is_retried_without_consuming_it() {
+        let mut state = state();
+        let before = observation(1, ClipboardContentKind::Regular);
+        let after = observation(2, ClipboardContentKind::Regular);
+        let mut observations = [before, after].into_iter();
+        assert!(
+            read_update(
+                &mut state,
+                || Ok(observations.next()),
+                || Some(ClipboardPayload::Text("stale".to_owned())),
+            )
+            .is_none()
+        );
+        assert_eq!(state.last_observation, None);
+        let event = read_text(&mut state, after, "current").unwrap();
+        assert_eq!(event.observation, Some(after));
+        assert_eq!(event.payload, ClipboardPayload::Text("current".to_owned()));
+    }
+
+    #[test]
+    fn remote_apply_is_suppressed_but_a_later_local_copy_is_shared() {
+        let mut state = state();
+        state.record_applied(&ClipboardPayload::Text("remote".to_owned()));
+        assert!(
+            read_text(
+                &mut state,
+                observation(1, ClipboardContentKind::Regular),
+                "remote",
+            )
+            .is_none()
+        );
+        assert!(
+            read_text(
+                &mut state,
+                observation(2, ClipboardContentKind::Regular),
+                "remote",
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn file_clipboard_does_not_read_text_or_keep_remote_text_suppression() {
+        let mut state = state();
+        state.record_applied(&ClipboardPayload::Text("text".to_owned()));
+        let files = observation(2, ClipboardContentKind::Files);
+        assert!(
+            read_update(
+                &mut state,
+                || Ok(Some(files)),
+                || panic!("file clipboard must not be read as text or an image"),
+            )
+            .is_none()
+        );
+        assert!(
+            read_text(
+                &mut state,
+                observation(3, ClipboardContentKind::Regular),
+                "text",
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn failed_observation_keeps_generation_available_for_retry() {
+        let mut state = state();
+        assert!(
+            read_update(
+                &mut state,
+                || Err("clipboard is changing".to_owned()),
+                || panic!("a failed observation must not start a payload read"),
+            )
+            .is_none()
+        );
+        assert!(
+            read_text(
+                &mut state,
+                observation(1, ClipboardContentKind::Regular),
+                "current",
+            )
+            .is_some()
+        );
+    }
 }

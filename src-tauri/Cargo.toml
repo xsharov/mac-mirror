@@ -1,6 +1,6 @@
 [package]
 name = "mac-mirror"
-version = "0.1.7"
+version = "0.1.12"
 description = "Control a Mac and mirror its audio over a local network"
 edition = "2024"
 license = "GPL-3.0-or-later"

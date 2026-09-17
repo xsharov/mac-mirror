@@ -6,9 +6,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
-use crossbeam_channel::{Receiver, bounded, unbounded};
+use crossbeam_channel::{Receiver, unbounded};
 use objc2::rc::autoreleasepool;
 use objc2_foundation::MainThreadMarker;
 use tauri::AppHandle;
@@ -121,6 +120,12 @@ impl MacFileBridge {
         })
     }
 
+    pub fn clipboard_observation() -> Result<(ClipboardGeneration, bool), String> {
+        clipboard::read_observation().and_then(|(change_count, contains_files)| {
+            Ok((normalize_generation(change_count)?, contains_files))
+        })
+    }
+
     pub fn set_clipboard_paths(&self, paths: &[PathBuf]) -> Result<ClipboardGeneration, String> {
         autoreleasepool(|_| clipboard::set_paths(paths).and_then(normalize_generation))
     }
@@ -132,30 +137,55 @@ impl MacFileBridge {
         let bridge_id = self.id;
         let core = Arc::clone(&self.core);
         let native_drag_id = drag_id.clone();
-        let result = self.run_on_main(move |mtm| {
-            autoreleasepool(|_| {
-                let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
-                        native::begin_drag(mtm, bridge_id, core, offer, prepared)
-                    }))
-                })) {
-                    Ok(Ok(result)) => result,
-                    Ok(Err(error)) => Err(match error {
-                        Some(error) => format!("macOS rejected native drag initiation: {error}"),
-                        None => "macOS rejected native drag initiation".to_owned(),
-                    }),
-                    Err(_) => Err("macOS native drag initiation panicked".to_owned()),
-                };
-                if result.is_err() {
-                    native::discard_drag(bridge_id, &native_drag_id);
-                }
-                result
-            })
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            let failure_core = Arc::clone(&core);
+            let result = app
+                .run_on_main_thread(move || {
+                    autoreleasepool(|_| {
+                        let result = MainThreadMarker::new()
+                            .ok_or_else(|| {
+                                "macOS main-thread dispatch ran off the main thread".to_owned()
+                            })
+                            .and_then(|mtm| {
+                                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
+                                        native::begin_drag(
+                                            mtm,
+                                            bridge_id,
+                                            Arc::clone(&core),
+                                            offer,
+                                            prepared,
+                                        )
+                                    }))
+                                })) {
+                                    Ok(Ok(result)) => result,
+                                    Ok(Err(error)) => Err(match error {
+                                        Some(error) => {
+                                            format!(
+                                                "macOS rejected native drag initiation: {error}"
+                                            )
+                                        }
+                                        None => "macOS rejected native drag initiation".to_owned(),
+                                    }),
+                                    Err(_) => {
+                                        Err("macOS native drag initiation panicked".to_owned())
+                                    }
+                                }
+                            });
+                        if let Err(error) = result {
+                            native::discard_drag(bridge_id, &native_drag_id);
+                            core.abort_start(&native_drag_id, error);
+                        }
+                    })
+                })
+                .map_err(|error| format!("could not schedule macOS drag initiation: {error}"));
+            if let Err(error) = result {
+                failure_core.abort_start(&drag_id, error);
+            }
         });
-        if let Err(error) = &result {
-            self.core.abort_start(&drag_id, error.clone());
-        }
-        result
+        Ok(())
     }
 
     pub fn complete_promise(
@@ -185,27 +215,6 @@ impl MacFileBridge {
 
     pub fn shutdown(&self, error: impl Into<String>) {
         self.core.shutdown(error.into());
-    }
-
-    fn run_on_main<T: Send + 'static>(
-        &self,
-        operation: impl FnOnce(MainThreadMarker) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        if let Some(mtm) = MainThreadMarker::new() {
-            return operation(mtm);
-        }
-        let (result_tx, result_rx) = bounded(1);
-        self.app
-            .run_on_main_thread(move || {
-                let result = MainThreadMarker::new()
-                    .ok_or_else(|| "macOS main-thread dispatch ran off the main thread".to_owned())
-                    .and_then(operation);
-                let _ = result_tx.send(result);
-            })
-            .map_err(|error| format!("could not schedule macOS drag initiation: {error}"))?;
-        result_rx
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "macOS drag initiation did not run on the main thread".to_owned())?
     }
 }
 

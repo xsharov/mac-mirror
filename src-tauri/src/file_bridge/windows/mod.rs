@@ -1,3 +1,4 @@
+mod drag_cancel;
 mod edge_drop;
 mod native_clipboard;
 
@@ -19,6 +20,7 @@ use windows::Win32::{
 };
 
 use crate::model::Edge;
+use drag_cancel::DRAG_CANCEL_TIMER_ID;
 use edge_drop::{DRAG_RELEASE_TIMER_ID, THREAD_WAKE_MESSAGE, WindowsHost, left_button_is_down};
 use native_clipboard::{
     clipboard_state, read_clipboard_snapshot, set_clipboard_paths, validate_local_paths,
@@ -26,6 +28,10 @@ use native_clipboard::{
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const DRAG_RELEASE_LATCH_TIMEOUT: Duration = Duration::from_secs(3);
+
+pub(super) fn current_clipboard_state() -> Result<(u64, bool), String> {
+    clipboard_state()
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ActiveEdges(u8);
@@ -81,12 +87,6 @@ pub enum WindowsFileEvent {
         edge: Option<Edge>,
         message: String,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowsClipboardState {
-    pub generation: u64,
-    pub contains_files: bool,
 }
 
 #[derive(Debug, Error)]
@@ -182,18 +182,6 @@ impl WindowsFileBridge {
             reply_tx,
         ))?;
         receive_reply(reply_rx)
-    }
-
-    pub fn clipboard_state(&self) -> Result<WindowsClipboardState, WindowsFileBridgeError> {
-        let (generation, contains_files) =
-            clipboard_state().map_err(|message| WindowsFileBridgeError::Native {
-                context: "sample clipboard state",
-                message,
-            })?;
-        Ok(WindowsClipboardState {
-            generation,
-            contains_files,
-        })
     }
 
     pub fn try_recv(&self) -> Result<Option<WindowsFileEvent>, WindowsFileBridgeError> {
@@ -295,6 +283,9 @@ fn run_worker(
             }
             WM_TIMER if message.wParam.0 == DRAG_RELEASE_TIMER_ID => {
                 worker.poll_drag_release_latch();
+            }
+            WM_TIMER if message.wParam.0 == DRAG_CANCEL_TIMER_ID => {
+                worker.host.poll_drag_handoff();
             }
             WM_TIMER => {
                 if !worker.process_commands(&command_rx) {

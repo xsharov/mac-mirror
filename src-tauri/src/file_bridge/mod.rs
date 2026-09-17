@@ -43,6 +43,31 @@ pub struct ClipboardObservation {
     pub kind: ClipboardContentKind,
 }
 
+pub fn current_clipboard_observation() -> Result<ClipboardObservation, String> {
+    #[cfg(target_os = "macos")]
+    let (generation, contains_files) = macos::MacFileBridge::clipboard_observation()?;
+    #[cfg(windows)]
+    let (generation, contains_files) =
+        windows::current_clipboard_state().map(|(generation, contains_files)| {
+            (ClipboardGeneration::new(generation), contains_files)
+        })?;
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        Ok(ClipboardObservation {
+            generation,
+            kind: if contains_files {
+                ClipboardContentKind::Files
+            } else {
+                ClipboardContentKind::Regular
+            },
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err("clipboard generations are supported on Windows and macOS".to_owned())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ClipboardGenerationArbiter {
     latest: Option<ClipboardObservation>,
@@ -213,36 +238,7 @@ impl FileBridge {
     }
 
     pub fn current_clipboard_observation(&self) -> Result<ClipboardObservation, String> {
-        #[cfg(target_os = "macos")]
-        {
-            let snapshot = self.inner.read_clipboard_snapshot()?;
-            Ok(ClipboardObservation {
-                generation: snapshot.generation,
-                kind: if snapshot.paths.is_empty() {
-                    ClipboardContentKind::Regular
-                } else {
-                    ClipboardContentKind::Files
-                },
-            })
-        }
-        #[cfg(windows)]
-        {
-            self.inner
-                .clipboard_state()
-                .map(|state| ClipboardObservation {
-                    generation: ClipboardGeneration::new(state.generation),
-                    kind: if state.contains_files {
-                        ClipboardContentKind::Files
-                    } else {
-                        ClipboardContentKind::Regular
-                    },
-                })
-                .map_err(|error| error.to_string())
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            Err("clipboard generations are supported on Windows and macOS".to_owned())
-        }
+        current_clipboard_observation()
     }
 
     pub fn set_clipboard_paths(&mut self, paths: &[PathBuf]) -> Result<(), String> {
@@ -365,7 +361,19 @@ impl FileBridge {
             }
             if self.last_clipboard_poll.elapsed() >= std::time::Duration::from_millis(200) {
                 self.last_clipboard_poll = std::time::Instant::now();
+                let observation = current_clipboard_observation()?;
+                if self.last_clipboard_change == Some(observation.generation) {
+                    return Ok(None);
+                }
+                if observation.kind == ClipboardContentKind::Regular {
+                    self.last_clipboard_change = Some(observation.generation);
+                    self.suppressed_clipboard_change = None;
+                    return Ok(None);
+                }
                 let snapshot = self.inner.read_clipboard_snapshot()?;
+                if snapshot.generation != observation.generation {
+                    return Ok(None);
+                }
                 if self.last_clipboard_change != Some(snapshot.generation) {
                     self.last_clipboard_change = Some(snapshot.generation);
                     if self.suppressed_clipboard_change == Some(snapshot.generation) {

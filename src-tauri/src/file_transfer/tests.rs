@@ -118,6 +118,7 @@ async fn offered_transfer_rejects_an_extra_implicit_root() {
         0,
         vec![OfferedRoot {
             name: "allowed".to_owned(),
+            destination_name: None,
             is_directory: true,
             size: None,
         }],
@@ -141,11 +142,13 @@ async fn offered_transfer_rejects_mismatched_root_type_and_size() {
     for offered in [
         OfferedRoot {
             name: "data.bin".to_owned(),
+            destination_name: None,
             is_directory: true,
             size: None,
         },
         OfferedRoot {
             name: "data.bin".to_owned(),
+            destination_name: None,
             is_directory: false,
             size: Some(4),
         },
@@ -177,6 +180,7 @@ async fn offered_transfer_accepts_a_valid_nested_directory() {
     .unwrap();
     let offered = [OfferedRoot {
         name: "payload".to_owned(),
+        destination_name: None,
         is_directory: true,
         size: None,
     }];
@@ -189,6 +193,172 @@ async fn offered_transfer_accepts_a_valid_nested_directory() {
         b"nested data"
     );
     assert!(destination.path().join("payload/one/two/empty").is_dir());
+}
+
+#[tokio::test]
+async fn offered_file_uses_finders_renamed_destination_and_preserves_original() {
+    let source = tempdir().unwrap();
+    let destination = tempdir().unwrap();
+    let original = source.path().join("report.txt");
+    std::fs::write(&original, b"new report").unwrap();
+    std::fs::write(destination.path().join("report.txt"), b"existing report").unwrap();
+    let binding = TransferBinding::random(125);
+    let prepared = prepare_transfer(
+        binding.clone(),
+        &[original],
+        &CancellationToken::default(),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let offered = [OfferedRoot {
+        name: "report.txt".to_owned(),
+        destination_name: Some("report 2.txt".to_owned()),
+        is_directory: false,
+        size: Some(10),
+    }];
+    let (sent, received) =
+        run_prepared_with_offer(&prepared, binding, destination.path(), &offered).await;
+    sent.unwrap();
+    let received = received.unwrap();
+    assert_eq!(received.manifest.entries[0].path.as_str(), "report.txt");
+    assert_eq!(
+        std::fs::read(destination.path().join("report.txt")).unwrap(),
+        b"existing report"
+    );
+    assert_eq!(
+        std::fs::read(destination.path().join("report 2.txt")).unwrap(),
+        b"new report"
+    );
+}
+
+#[tokio::test]
+async fn offered_directory_resumes_partials_under_finders_renamed_root() {
+    let source = tempdir().unwrap();
+    let destination = tempdir().unwrap();
+    let root = source.path().join("Photos");
+    let bytes = vec![37_u8; 8192];
+    std::fs::create_dir_all(root.join("nested/empty")).unwrap();
+    std::fs::write(root.join("nested/image.bin"), &bytes).unwrap();
+    std::fs::create_dir_all(destination.path().join("Photos")).unwrap();
+    std::fs::write(destination.path().join("Photos/keep.txt"), b"existing").unwrap();
+    std::fs::create_dir_all(destination.path().join("Photos 2/nested")).unwrap();
+    let binding = TransferBinding::random(126);
+    let prepared = prepare_transfer(
+        binding.clone(),
+        &[root],
+        &CancellationToken::default(),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let final_path = destination.path().join("Photos 2/nested/image.bin");
+    let partial = super::receive_fs::partial_path(
+        &final_path,
+        binding.transfer_id,
+        &NormalizedRelativePath::parse("Photos/nested/image.bin").unwrap(),
+    )
+    .unwrap();
+    std::fs::write(&partial, &bytes[..1024]).unwrap();
+    let offered = [OfferedRoot {
+        name: "Photos".to_owned(),
+        destination_name: Some("Photos 2".to_owned()),
+        is_directory: true,
+        size: None,
+    }];
+    let (sent, received) =
+        run_prepared_with_offer(&prepared, binding, destination.path(), &offered).await;
+    sent.unwrap();
+    received.unwrap();
+    assert_eq!(std::fs::read(final_path).unwrap(), bytes);
+    assert!(!partial.exists());
+    assert!(destination.path().join("Photos 2/nested/empty").is_dir());
+    assert!(!destination.path().join("Photos/nested").exists());
+    assert_eq!(
+        std::fs::read(destination.path().join("Photos/keep.txt")).unwrap(),
+        b"existing"
+    );
+}
+
+#[tokio::test]
+async fn offered_destination_rejects_traversal_and_nested_root_names() {
+    for destination_name in ["../escape", "nested/file.bin", "/absolute", "C:\\escape"] {
+        let result = receive_manifest_with_offer(
+            vec![ManifestEntry {
+                path: NormalizedRelativePath::parse("file.bin").unwrap(),
+                kind: ManifestEntryKind::File,
+                size: 0,
+                sha256: Some(Sha256::digest([]).into()),
+            }],
+            0,
+            vec![OfferedRoot {
+                name: "file.bin".to_owned(),
+                destination_name: Some(destination_name.to_owned()),
+                is_directory: false,
+                size: Some(0),
+            }],
+        )
+        .await;
+        assert!(matches!(result, Err(TransferError::InvalidPath(_))));
+    }
+}
+
+#[tokio::test]
+async fn offered_destination_rejects_case_insensitive_collisions() {
+    let entries = ["one.bin", "two.bin"]
+        .into_iter()
+        .map(|name| ManifestEntry {
+            path: NormalizedRelativePath::parse(name).unwrap(),
+            kind: ManifestEntryKind::File,
+            size: 0,
+            sha256: Some(Sha256::digest([]).into()),
+        })
+        .collect();
+    let offered = [("one.bin", "same.bin"), ("two.bin", "SAME.bin")]
+        .into_iter()
+        .map(|(name, destination_name)| OfferedRoot {
+            name: name.to_owned(),
+            destination_name: Some(destination_name.to_owned()),
+            is_directory: false,
+            size: Some(0),
+        })
+        .collect();
+    let result = receive_manifest_with_offer(entries, 0, offered).await;
+    assert!(matches!(result, Err(TransferError::InvalidManifest(_))));
+}
+
+#[tokio::test]
+async fn cancellation_cleanup_uses_renamed_roots_without_visiting_originals() {
+    let destination = tempdir().unwrap();
+    let transfer_id = TransferId::random();
+    let name = format!(".mac-mirror-{transfer_id}-data.partial");
+    for directory in ["Photos/nested", "Photos 2/nested", "Other"] {
+        let directory = destination.path().join(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(&name), b"partial").unwrap();
+    }
+    let offered = [OfferedRoot {
+        name: "Photos".to_owned(),
+        destination_name: Some("Photos 2".to_owned()),
+        is_directory: true,
+        size: None,
+    }];
+    super::cleanup::remove_transfer_partials(destination.path(), transfer_id, Some(&offered)).await;
+    assert!(
+        !destination
+            .path()
+            .join("Photos 2/nested")
+            .join(&name)
+            .exists()
+    );
+    assert!(
+        destination
+            .path()
+            .join("Photos/nested")
+            .join(&name)
+            .exists()
+    );
+    assert!(destination.path().join("Other").join(&name).exists());
 }
 
 #[tokio::test(start_paused = true)]

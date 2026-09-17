@@ -9,6 +9,9 @@ pub(crate) async fn remove_transfer_partials(
     transfer_id: TransferId,
     offered: Option<&[OfferedRoot]>,
 ) {
+    let Ok(destinations) = super::destination::DestinationRoots::new(offered) else {
+        return;
+    };
     let prefix = format!(".mac-mirror-{transfer_id}-");
     let mut pending = vec![(root.to_path_buf(), offered.is_none())];
     if let Some(offered) = offered {
@@ -18,12 +21,19 @@ pub(crate) async fn remove_transfer_partials(
                 .filter(|item| item.is_directory)
                 .filter_map(|item| {
                     NormalizedRelativePath::parse(item.name.clone())
+                        .and_then(|path| destinations.resolve(&path))
                         .ok()
                         .map(|path| (path.join_to(root), true))
                 }),
         );
     }
     while let Some((directory, recursive)) = pending.pop() {
+        let Ok(metadata) = fs::symlink_metadata(&directory).await else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            continue;
+        }
         let Ok(mut entries) = fs::read_dir(directory).await else {
             continue;
         };

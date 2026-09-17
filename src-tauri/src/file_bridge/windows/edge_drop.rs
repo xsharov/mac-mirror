@@ -1,4 +1,4 @@
-use std::{mem::size_of, path::PathBuf};
+use std::rc::Rc;
 
 use crossbeam_channel::Sender;
 use windows::{
@@ -14,10 +14,7 @@ use windows::{
             SystemServices::MODIFIERKEYS_FLAGS,
         },
         UI::{
-            Input::KeyboardAndMouse::{
-                GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-                SendInput, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
-            },
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, HTCLIENT,
                 HTTRANSPARENT, HWND_TOPMOST, KillTimer, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW,
@@ -34,7 +31,10 @@ use windows::{
 
 use crate::model::Edge;
 
-use super::{ActiveEdges, WindowsFileEvent, native_clipboard::paths_from_data_object};
+use super::{
+    ActiveEdges, WindowsFileEvent, drag_cancel::DragHandoff,
+    native_clipboard::paths_from_data_object,
+};
 
 const WINDOW_CLASS_NAME: PCWSTR = w!("mac-mirror-file-bridge-window");
 pub(super) const THREAD_WAKE_MESSAGE: u32 = WM_APP + 0x31;
@@ -46,6 +46,7 @@ const EDGE_THICKNESS: i32 = 8;
 
 pub(super) struct WindowsHost {
     edges: Vec<EdgeWindow>,
+    handoff: Rc<DragHandoff>,
     controller: ControllerWindow,
     class: RegisteredWindowClass,
     _ole: OleApartment,
@@ -59,9 +60,11 @@ impl WindowsHost {
         let ole = OleApartment::initialize()?;
         let class = RegisteredWindowClass::register()?;
         let controller = ControllerWindow::create(class.instance)?;
-        let edges = create_edge_windows(active_edges, class.instance, event_tx)?;
+        let handoff = Rc::new(DragHandoff::new(controller.hwnd, event_tx.clone()));
+        let edges = create_edge_windows(active_edges, class.instance, event_tx, &handoff)?;
         Ok(Self {
             edges,
+            handoff,
             controller,
             class,
             _ole: ole,
@@ -77,7 +80,8 @@ impl WindowsHost {
         active_edges: ActiveEdges,
         event_tx: &Sender<WindowsFileEvent>,
     ) -> Result<(), String> {
-        self.edges = create_edge_windows(active_edges, self.class.instance, event_tx)?;
+        self.edges =
+            create_edge_windows(active_edges, self.class.instance, event_tx, &self.handoff)?;
         Ok(())
     }
 
@@ -87,6 +91,10 @@ impl WindowsHost {
 
     pub(super) fn stop_drag_release_polling(&self) {
         self.controller.stop_drag_release_polling();
+    }
+
+    pub(super) fn poll_drag_handoff(&self) {
+        self.handoff.poll();
     }
 }
 
@@ -227,6 +235,7 @@ fn create_edge_windows(
     active_edges: ActiveEdges,
     instance: HINSTANCE,
     event_tx: &Sender<WindowsFileEvent>,
+    handoff: &Rc<DragHandoff>,
 ) -> Result<Vec<EdgeWindow>, String> {
     let bounds = virtual_desktop_bounds()?;
     let mut windows = Vec::new();
@@ -234,7 +243,8 @@ fn create_edge_windows(
         let (x, y, width, height) = edge_window_rect(bounds, edge, EDGE_THICKNESS)
             .ok_or_else(|| "virtual desktop has invalid dimensions".to_owned())?;
         let hwnd = create_edge_window(instance, edge, x, y, width, height)?;
-        let target: IDropTarget = EdgeDropTarget::new(edge, event_tx.clone()).into();
+        let target: IDropTarget =
+            EdgeDropTarget::new(edge, event_tx.clone(), Rc::clone(handoff)).into();
         if let Err(error) = unsafe { RegisterDragDrop(hwnd, &target) } {
             let _ = unsafe { DestroyWindow(hwnd) };
             return Err(format!("RegisterDragDrop for {edge:?} failed: {error}"));
@@ -368,11 +378,16 @@ unsafe extern "system" fn window_proc(
 struct EdgeDropTarget {
     edge: Edge,
     event_tx: Sender<WindowsFileEvent>,
+    handoff: Rc<DragHandoff>,
 }
 
 impl EdgeDropTarget {
-    fn new(edge: Edge, event_tx: Sender<WindowsFileEvent>) -> Self {
-        Self { edge, event_tx }
+    fn new(edge: Edge, event_tx: Sender<WindowsFileEvent>, handoff: Rc<DragHandoff>) -> Self {
+        Self {
+            edge,
+            event_tx,
+            handoff,
+        }
     }
 
     fn no_effect(effect: *mut DROPEFFECT) {
@@ -411,7 +426,9 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
                 return Ok(());
             }
         };
-        cancel_local_drag_and_publish(self.edge, paths, &self.event_tx, inject_escape);
+        if let Err(message) = self.handoff.request(self.edge, paths) {
+            self.failure("cancel local drag", message);
+        }
         Ok(())
     }
 
@@ -441,65 +458,13 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
     }
 }
 
-fn cancel_local_drag_and_publish(
-    edge: Edge,
-    paths: Vec<PathBuf>,
-    event_tx: &Sender<WindowsFileEvent>,
-    cancel: impl FnOnce() -> Result<(), String>,
-) {
-    match cancel() {
-        Ok(()) => {
-            let _ = event_tx.send(WindowsFileEvent::DragStart { edge, paths });
-            let _ = event_tx.send(WindowsFileEvent::DragCancelled { edge });
-        }
-        Err(message) => {
-            let _ = event_tx.send(WindowsFileEvent::Failure {
-                context: "cancel local drag",
-                edge: Some(edge),
-                message,
-            });
-        }
-    }
-}
-
-fn inject_escape() -> Result<(), String> {
-    let down = keyboard_input(VK_ESCAPE, Default::default());
-    let up = keyboard_input(VK_ESCAPE, KEYEVENTF_KEYUP);
-    let inserted = unsafe { SendInput(&[down, up], size_of::<INPUT>() as i32) };
-    if inserted == 2 {
-        Ok(())
-    } else {
-        Err(format!(
-            "SendInput submitted {inserted} of 2 Escape events ({}); UIPI may be blocking a lower-integrity process",
-            windows::core::Error::from_thread()
-        ))
-    }
-}
-
 pub(super) fn left_button_is_down() -> bool {
     (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) }) < 0
-}
-
-fn keyboard_input(
-    key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY,
-    flags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS,
-) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: key,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossbeam_channel::{TryRecvError, unbounded};
 
     #[test]
     fn edge_rectangles_stay_inside_negative_origin_desktop() {
@@ -520,51 +485,6 @@ mod tests {
         assert_eq!(
             edge_window_rect(bounds, Edge::Bottom, 8),
             Some((-1920, 1072, 3840, 8))
-        );
-    }
-
-    #[test]
-    fn failed_escape_publishes_only_failure() {
-        let (event_tx, event_rx) = unbounded();
-        cancel_local_drag_and_publish(
-            Edge::Right,
-            vec![PathBuf::from(r"C:\source.bin")],
-            &event_tx,
-            || Err("blocked".to_owned()),
-        );
-        assert!(matches!(
-            event_rx.try_recv().unwrap(),
-            WindowsFileEvent::Failure {
-                context: "cancel local drag",
-                edge: Some(Edge::Right),
-                message,
-            } if message == "blocked"
-        ));
-        assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
-    }
-
-    #[test]
-    fn successful_escape_precedes_drag_publication() {
-        let (event_tx, event_rx) = unbounded();
-        cancel_local_drag_and_publish(
-            Edge::Left,
-            vec![PathBuf::from(r"C:\source.bin")],
-            &event_tx,
-            || {
-                assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
-                Ok(())
-            },
-        );
-        assert!(matches!(
-            event_rx.try_recv().unwrap(),
-            WindowsFileEvent::DragStart {
-                edge: Edge::Left,
-                ..
-            }
-        ));
-        assert_eq!(
-            event_rx.try_recv().unwrap(),
-            WindowsFileEvent::DragCancelled { edge: Edge::Left }
         );
     }
 }

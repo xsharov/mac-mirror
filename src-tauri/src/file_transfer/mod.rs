@@ -1,4 +1,5 @@
 pub(crate) mod cleanup;
+mod destination;
 mod manifest;
 mod receive_fs;
 mod receiver;
@@ -174,6 +175,7 @@ pub struct ManifestEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfferedRoot {
     pub name: String,
+    pub destination_name: Option<String>,
     pub is_directory: bool,
     pub size: Option<u64>,
 }

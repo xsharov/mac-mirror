@@ -106,12 +106,8 @@ impl Engine {
     async fn update_peer(&mut self, peer: PeerConfig) -> Result<(), String> {
         let enabled = peer.enabled;
         let id = peer.id;
-        let endpoint_changed = self
-            .settings
-            .peer(id)
-            .ok_or("peer not found")?
-            .address
-            != peer.address;
+        let endpoint_changed =
+            self.settings.peer(id).ok_or("peer not found")?.address != peer.address;
         let connection_id = self.connection_key_for_peer(id);
         if !enabled || endpoint_changed {
             self.fail_file_transfers_for_peer(id, "peer configuration changed");
@@ -280,15 +276,14 @@ impl Engine {
                 let _ = emulation.consume(event.into(), receiving.return_handle);
             }
             for button in receiving.pressed_buttons.drain() {
-                let _ = emulation
-                    .consume(
-                        input_event::Event::Pointer(input_event::PointerEvent::Button {
-                            time: 0,
-                            button,
-                            state: 0,
-                        }),
-                        receiving.return_handle,
-                    );
+                let _ = emulation.consume(
+                    input_event::Event::Pointer(input_event::PointerEvent::Button {
+                        time: 0,
+                        button,
+                        state: 0,
+                    }),
+                    receiving.return_handle,
+                );
             }
             emulation.destroy(receiving.return_handle).await;
         }
@@ -351,41 +346,20 @@ impl Engine {
         } else {
             None
         };
-        let Some(payload) = payload else {
+        let Some(event) = payload else {
             return;
         };
-        let observation_before = self
-            .file_bridge
-            .as_ref()
-            .map(FileBridge::current_clipboard_observation);
-        if self
-            .clipboard
-            .as_ref()
-            .and_then(|clipboard| clipboard.read_current().ok())
-            .flatten()
-            .as_ref()
-            != Some(&payload)
+        if !event.is_current() {
+            return;
+        }
+        if let Some(observation) = event.observation
+            && !self
+                .clipboard_arbiter
+                .observe(observation.generation, ClipboardContentKind::Regular)
         {
             return;
         }
-        let observation_after = self
-            .file_bridge
-            .as_ref()
-            .map(FileBridge::current_clipboard_observation);
-        match (observation_before, observation_after) {
-            (None, None) => {}
-            (Some(Ok(before)), Some(Ok(after)))
-                if before == after && after.kind == ClipboardContentKind::Regular =>
-            {
-                if !self
-                    .clipboard_arbiter
-                    .observe(after.generation, ClipboardContentKind::Regular)
-                {
-                    return;
-                }
-            }
-            _ => return,
-        }
+        let payload = event.payload;
         self.note_local_clipboard_change();
         self.supersede_outgoing_file_clipboards();
         let ids = self.connections.keys().copied().collect::<Vec<_>>();

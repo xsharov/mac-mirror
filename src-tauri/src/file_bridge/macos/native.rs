@@ -53,7 +53,7 @@ define_class!(
         fn write_promise(
             &self,
             _provider: &NSFilePromiseProvider,
-            directory_url: &NSURL,
+            destination_url: &NSURL,
             completion_handler: &DynBlock<dyn Fn(*mut NSError)>,
         ) {
             let ivars = self.ivars();
@@ -63,7 +63,7 @@ define_class!(
                     ivars.item.promise_id
                 ))
             } else {
-                promise_destination(directory_url, &ivars.item).and_then(|destination| {
+                promise_destination(destination_url, &ivars.item).and_then(|destination| {
                     ivars
                         .core
                         .register_destination(&ivars.drag_id, destination)?;
@@ -233,6 +233,9 @@ pub(super) fn begin_drag(
     offer: DragOffer,
     prepared: Vec<PreparedPromise>,
 ) -> Result<(), String> {
+    if !core.can_start(&offer.drag_id) {
+        return Err("native drag was cancelled before initiation".to_owned());
+    }
     if NSEvent::pressedMouseButtons() & 1 == 0 {
         return Err(
             "macOS cannot start a native drag because the primary mouse button is not pressed"
@@ -251,6 +254,7 @@ pub(super) fn begin_drag(
     let mut items = Vec::with_capacity(prepared.len());
     for (index, promise) in prepared.into_iter().enumerate() {
         let file_type = NSString::from_str(&promise.item.content_type);
+        let icon_type = NSString::from_str(drag_icon_type(&promise.item));
         let delegate = PromiseDelegate::new(Arc::clone(&core), offer.drag_id.clone(), promise);
         let delegate_object: &ProtocolObject<dyn NSFilePromiseProviderDelegate> =
             ProtocolObject::from_ref(&*delegate);
@@ -262,7 +266,7 @@ pub(super) fn begin_drag(
         let writer: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*provider);
         let dragging_item =
             NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), writer);
-        let icon = workspace.iconForFileType(&file_type);
+        let icon = workspace.iconForFileType(&icon_type);
         let size = NSSize::new(48.0, 48.0);
         icon.setSize(size);
         let frame = drag_item_frame(view_point, index);
@@ -275,9 +279,20 @@ pub(super) fn begin_drag(
     let window = source_window.window.clone();
     let item_array = NSArray::from_retained_slice(&items);
     let source_for_session = source.clone();
-    NATIVE_DRAGS.with(|registry| {
+    if !core.can_start(&offer.drag_id) || NSEvent::pressedMouseButtons() & 1 == 0 {
+        return Err("native drag was cancelled before initiation".to_owned());
+    }
+    let stale = NATIVE_DRAGS.with(|registry| {
         let mut registry = registry.borrow_mut();
-        registry.retain(|(id, drag_id), _| *id != bridge_id || core.contains_drag(drag_id));
+        let stale = registry
+            .keys()
+            .filter(|(id, drag_id)| *id == bridge_id && !core.contains_drag(drag_id))
+            .cloned()
+            .collect::<Vec<_>>();
+        let removed = stale
+            .into_iter()
+            .filter_map(|key| registry.remove(&key))
+            .collect::<Vec<_>>();
         registry.insert(
             (bridge_id, offer.drag_id.clone()),
             NativeDrag {
@@ -289,7 +304,9 @@ pub(super) fn begin_drag(
                 _items: items,
             },
         );
+        removed
     });
+    drop(stale);
     window.orderFrontRegardless();
     let source_object: &ProtocolObject<dyn NSDraggingSource> =
         ProtocolObject::from_ref(&*source_for_session);
@@ -309,23 +326,22 @@ pub(super) fn begin_drag(
 }
 
 pub(super) fn discard_drag(bridge_id: u64, drag_id: &str) {
-    NATIVE_DRAGS.with(|registry| {
+    let drag = NATIVE_DRAGS.with(|registry| {
         registry
             .borrow_mut()
-            .remove(&(bridge_id, drag_id.to_owned()));
+            .remove(&(bridge_id, drag_id.to_owned()))
     });
+    drop(drag);
 }
 
 fn release_source_resources(bridge_id: u64, drag_id: &str) {
-    NATIVE_DRAGS.with(|registry| {
-        if let Some(drag) = registry
+    let resources = NATIVE_DRAGS.with(|registry| {
+        registry
             .borrow_mut()
             .get_mut(&(bridge_id, drag_id.to_owned()))
-        {
-            drag.session.take();
-            drag.source_window.take();
-        }
+            .map(|drag| (drag.session.take(), drag.source_window.take()))
     });
+    drop(resources);
 }
 
 fn source_window_frame(screen_point: NSPoint) -> NSRect {
@@ -388,19 +404,64 @@ mod tests {
         assert_eq!(sixth.origin.y, 17.0);
         assert_eq!(later, sixth);
     }
+
+    #[test]
+    fn promised_file_uses_finders_full_destination_without_wrapper_directory() {
+        let item = drag_item("report.txt", false);
+        let url = NSURL::fileURLWithPath(&NSString::from_str("/tmp/Desktop/report.txt"));
+        let destination = promise_destination(&url, &item).unwrap();
+        assert_eq!(
+            destination.destination_path,
+            std::path::Path::new("/tmp/Desktop/report.txt")
+        );
+        assert_eq!(destination.promise_id, item.promise_id);
+    }
+
+    #[test]
+    fn promised_directory_uses_finders_destination_without_duplicate_name() {
+        let item = drag_item("Photos", true);
+        let url =
+            NSURL::fileURLWithPath_isDirectory(&NSString::from_str("/tmp/Desktop/Photos"), true);
+        let destination = promise_destination(&url, &item).unwrap();
+        assert_eq!(
+            destination.destination_path,
+            std::path::Path::new("/tmp/Desktop/Photos")
+        );
+    }
+
+    #[test]
+    fn promised_destination_preserves_name_selected_by_finder() {
+        let item = drag_item("report.txt", false);
+        let url = NSURL::fileURLWithPath(&NSString::from_str("/tmp/Desktop/report 2.txt"));
+        let destination = promise_destination(&url, &item).unwrap();
+        assert_eq!(
+            destination.destination_path,
+            std::path::Path::new("/tmp/Desktop/report 2.txt")
+        );
+    }
+
+    fn drag_item(name: &str, is_directory: bool) -> DragItem {
+        DragItem {
+            promise_id: "drag:0".to_owned(),
+            display_name: name.to_owned(),
+            content_type: if is_directory {
+                "public.folder"
+            } else {
+                "public.data"
+            }
+            .to_owned(),
+            is_directory,
+        }
+    }
 }
 
 fn promise_destination(
-    directory_url: &NSURL,
+    destination_url: &NSURL,
     item: &DragItem,
 ) -> Result<PromiseDestination, String> {
-    if !directory_url.isFileURL() {
+    if !destination_url.isFileURL() {
         return Err("Finder supplied a non-file destination URL".to_owned());
     }
-    let name = NSString::from_str(&item.display_name);
-    let destination_url = directory_url
-        .URLByAppendingPathComponent_isDirectory(&name, item.is_directory)
-        .ok_or_else(|| format!("could not append destination name {}", item.display_name))?;
     let destination_path = destination_url
         .path()
         .map(|path| path.to_string().into())
@@ -414,6 +475,18 @@ fn promise_destination(
         destination_url: destination_url_string,
         destination_path,
     })
+}
+
+fn drag_icon_type(item: &DragItem) -> &str {
+    if item.is_directory {
+        &item.content_type
+    } else {
+        std::path::Path::new(&item.display_name)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| !extension.is_empty())
+            .unwrap_or(&item.content_type)
+    }
 }
 
 fn promise_error(message: &str) -> Retained<NSError> {

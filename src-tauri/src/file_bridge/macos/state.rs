@@ -11,6 +11,76 @@ pub(super) struct BridgeCore {
     state: Mutex<CoreState>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossbeam_channel::unbounded;
+
+    fn offer() -> DragOffer {
+        DragOffer {
+            drag_id: "drag-1".to_owned(),
+            items: vec![DragItem {
+                promise_id: "drag-1:0".to_owned(),
+                display_name: "report.txt".to_owned(),
+                content_type: "public.data".to_owned(),
+                is_directory: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn cancelled_pending_dispatch_cannot_start_native_drag() {
+        let (event_tx, _) = unbounded();
+        let core = BridgeCore::new(event_tx);
+        let offer = offer();
+        let pending = core.reserve(&offer).unwrap();
+        assert!(core.can_start(&offer.drag_id));
+
+        core.fail_drag(&offer.drag_id, "transfer cancelled".to_owned())
+            .unwrap();
+
+        assert!(!core.can_start(&offer.drag_id));
+        assert_eq!(
+            pending[0].completion_rx.try_recv().unwrap(),
+            Err("transfer cancelled".to_owned())
+        );
+        core.abort_start(&offer.drag_id, "cancelled before initiation".to_owned());
+        assert!(!core.contains_drag(&offer.drag_id));
+        assert!(core.reserve(&offer).is_ok());
+    }
+
+    #[test]
+    fn finder_completion_preserves_exact_destination_after_drag_session_ends() {
+        let (event_tx, event_rx) = unbounded();
+        let core = BridgeCore::new(event_tx);
+        let offer = offer();
+        let pending = core.reserve(&offer).unwrap();
+        let destination = PromiseDestination {
+            promise_id: offer.items[0].promise_id.clone(),
+            destination_url: "file:///tmp/Desktop/report.txt".to_owned(),
+            destination_path: "/tmp/Desktop/report.txt".into(),
+        };
+
+        core.ended(&offer.drag_id, DragOperation::Copy);
+        core.register_destination(&offer.drag_id, destination.clone())
+            .unwrap();
+        assert!(event_rx.try_iter().any(|event| matches!(event,
+            MacFileBridgeEvent::Dropped { destinations, .. } if destinations == vec![destination.clone()]
+        )));
+        core.finish_promise(
+            &offer.drag_id,
+            &destination.promise_id,
+            &destination.destination_path,
+            Ok(()),
+        )
+        .unwrap();
+        assert_eq!(pending[0].completion_rx.try_recv().unwrap(), Ok(()));
+        core.handler_finished(&offer.drag_id, &destination.promise_id);
+        assert!(!core.contains_drag(&offer.drag_id));
+        assert!(core.reserve(&offer).is_ok());
+    }
+}
+
 #[derive(Default)]
 struct CoreState {
     active_session: Option<String>,
@@ -94,6 +164,19 @@ impl BridgeCore {
         let _ = self.event_tx.send(MacFileBridgeEvent::Started {
             drag_id: drag_id.to_owned(),
         });
+    }
+
+    pub(super) fn can_start(&self, drag_id: &str) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            state.active_session.as_deref() == Some(drag_id)
+                && state.drags.get(drag_id).is_some_and(|drag| {
+                    !drag.ended
+                        && drag
+                            .promises
+                            .values()
+                            .all(|promise| !promise.completion_sent)
+                })
+        })
     }
 
     pub(super) fn register_destination(

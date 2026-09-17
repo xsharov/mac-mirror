@@ -69,7 +69,8 @@ impl Engine {
                     return;
                 }
                 let completion = received.clone();
-                self.finish_received_file_transfer(transfer_id, received).await;
+                self.finish_received_file_transfer(transfer_id, received)
+                    .await;
                 let active = self
                     .file_transfers
                     .get(&transfer_id)
@@ -114,31 +115,12 @@ impl Engine {
         }
         let destination = self.file_transfers.get_mut(&id).and_then(|transfer| {
             let ManagedFileTransferRole::Incoming {
-                items,
-                promises,
-                ..
+                items, promises, ..
             } = &mut transfer.role
             else {
                 return None;
             };
-            if destinations.len() != items.len()
-                || destinations
-                    .iter()
-                    .zip(items.iter())
-                    .any(|(destination, item)| {
-                        destination.destination_path.file_name().and_then(|name| name.to_str())
-                            != Some(item.name.as_str())
-                    })
-            {
-                return None;
-            }
-            let parent = destinations.first()?.destination_path.parent()?.to_path_buf();
-            if destinations
-                .iter()
-                .any(|destination| destination.destination_path.parent() != Some(parent.as_path()))
-            {
-                return None;
-            }
+            let parent = finder_drop_destination(transfer_id, items.len(), &destinations)?;
             *promises = destinations;
             Some(parent)
         });
@@ -157,31 +139,34 @@ impl Engine {
         transfer_id: FileTransferId,
         destination: PathBuf,
     ) {
-        let accepted = self.file_transfers.get_mut(&transfer_id).and_then(|transfer| {
-            if transfer.finalized || is_terminal_status(transfer.snapshot.status) {
-                return None;
-            }
-            let ManagedFileTransferRole::Incoming {
-                destination: slot,
-                started,
-                attempts,
-                ..
-            } = &mut transfer.role
-            else {
-                return None;
-            };
-            let expected_status = match transfer.snapshot.trigger {
-                FileTransferTrigger::Clipboard => FileTransferStatus::Connecting,
-                FileTransferTrigger::DragDrop => FileTransferStatus::WaitingForDrop,
-            };
-            if *started || slot.is_some() || transfer.snapshot.status != expected_status {
-                return None;
-            }
-            *slot = Some(destination.clone());
-            transfer.snapshot.destination = destination.display().to_string();
-            transfer.snapshot.status = FileTransferStatus::Connecting;
-            Some((transfer.peer_id, transfer.binding.session_id, *attempts))
-        });
+        let accepted = self
+            .file_transfers
+            .get_mut(&transfer_id)
+            .and_then(|transfer| {
+                if transfer.finalized || is_terminal_status(transfer.snapshot.status) {
+                    return None;
+                }
+                let ManagedFileTransferRole::Incoming {
+                    destination: slot,
+                    started,
+                    attempts,
+                    ..
+                } = &mut transfer.role
+                else {
+                    return None;
+                };
+                let expected_status = match transfer.snapshot.trigger {
+                    FileTransferTrigger::Clipboard => FileTransferStatus::Connecting,
+                    FileTransferTrigger::DragDrop => FileTransferStatus::WaitingForDrop,
+                };
+                if *started || slot.is_some() || transfer.snapshot.status != expected_status {
+                    return None;
+                }
+                *slot = Some(destination.clone());
+                transfer.snapshot.destination = destination.display().to_string();
+                transfer.snapshot.status = FileTransferStatus::Connecting;
+                Some((transfer.peer_id, transfer.binding.session_id, *attempts))
+            });
         if let Some((peer_id, session_id, generation)) = accepted {
             self.send_control(
                 peer_id,
@@ -202,14 +187,13 @@ impl Engine {
         Ok(())
     }
 
-    fn cancel_remote_file_transfer(
-        &mut self,
-        peer_id: DeviceId,
-        transfer_id: FileTransferId,
-    ) {
-        let owned = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            transfer.peer_id == peer_id && !is_terminal_status(transfer.snapshot.status)
-        });
+    fn cancel_remote_file_transfer(&mut self, peer_id: DeviceId, transfer_id: FileTransferId) {
+        let owned = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                transfer.peer_id == peer_id && !is_terminal_status(transfer.snapshot.status)
+            });
         if owned {
             self.cancel_file_transfer_id(transfer_id, false);
         }
@@ -221,9 +205,12 @@ impl Engine {
         transfer_id: FileTransferId,
         reason: String,
     ) {
-        let owned = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            transfer.peer_id == peer_id && !is_terminal_status(transfer.snapshot.status)
-        });
+        let owned = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                transfer.peer_id == peer_id && !is_terminal_status(transfer.snapshot.status)
+            });
         if owned {
             self.fail_file_transfer(transfer_id, bounded_transfer_reason(reason));
         }
@@ -243,13 +230,15 @@ impl Engine {
         {
             return;
         }
+        self.release_remote_drag_button(transfer_id);
         let details = self.file_transfers.get_mut(&transfer_id).map(|transfer| {
             let cleanup = match &transfer.role {
                 ManagedFileTransferRole::Incoming {
                     items,
+                    promises,
                     destination: Some(destination),
                     ..
-                } => Some((destination.clone(), items.clone())),
+                } => Some((destination.clone(), offered_receive_roots(items, promises))),
                 _ => None,
             };
             transfer.cancellation.cancel();
@@ -296,30 +285,39 @@ impl Engine {
     }
 
     fn fail_file_transfer(&mut self, transfer_id: FileTransferId, error: String) {
-        let active = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            !transfer.finalized && transfer.snapshot.status != FileTransferStatus::Cancelled
-        });
+        let active = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                !transfer.finalized && transfer.snapshot.status != FileTransferStatus::Cancelled
+            });
         if !active {
             return;
         }
+        self.release_remote_drag_button(transfer_id);
         let drag = self
             .file_transfers
             .get(&transfer_id)
             .is_some_and(|transfer| transfer.snapshot.trigger == FileTransferTrigger::DragDrop);
-        let clipboard = self.file_transfers.get(&transfer_id).is_some_and(|transfer| {
-            transfer.snapshot.direction == FileTransferDirection::Incoming
-                && transfer.snapshot.trigger == FileTransferTrigger::Clipboard
-        });
-        let cleanup = self.file_transfers.get(&transfer_id).and_then(|transfer| {
-            match &transfer.role {
-                ManagedFileTransferRole::Incoming {
-                    items,
-                    destination: Some(destination),
-                    ..
-                } => Some((destination.clone(), items.clone())),
-                _ => None,
-            }
-        });
+        let clipboard = self
+            .file_transfers
+            .get(&transfer_id)
+            .is_some_and(|transfer| {
+                transfer.snapshot.direction == FileTransferDirection::Incoming
+                    && transfer.snapshot.trigger == FileTransferTrigger::Clipboard
+            });
+        let cleanup =
+            self.file_transfers
+                .get(&transfer_id)
+                .and_then(|transfer| match &transfer.role {
+                    ManagedFileTransferRole::Incoming {
+                        items,
+                        promises,
+                        destination: Some(destination),
+                        ..
+                    } => Some((destination.clone(), offered_receive_roots(items, promises))),
+                    _ => None,
+                });
         if let Some(transfer) = self.file_transfers.get_mut(&transfer_id) {
             transfer.cancellation.cancel();
             transfer.finalized = true;
@@ -498,5 +496,4 @@ impl Engine {
             },
         );
     }
-
 }

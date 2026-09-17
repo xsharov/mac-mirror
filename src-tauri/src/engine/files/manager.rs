@@ -102,7 +102,10 @@ impl Engine {
                 FileBridgeEvent::RemoteDragDropped {
                     transfer_id,
                     destinations,
-                } => self.handle_remote_file_drop(&transfer_id, destinations).await,
+                } => {
+                    self.handle_remote_file_drop(&transfer_id, destinations)
+                        .await
+                }
                 FileBridgeEvent::RemoteDragCancelled { transfer_id } => {
                     if let Some(id) = self.file_transfer_id(&transfer_id) {
                         self.cancel_file_transfer_id(id, true);
@@ -286,11 +289,9 @@ impl Engine {
         }
         let clipboard_epoch = match (trigger, sequence) {
             (FileTransferTrigger::Clipboard, Some(sequence)) => {
-                let Some(epoch) = self.accept_remote_clipboard_generation(
-                    peer_id,
-                    binding.session_id,
-                    sequence,
-                ) else {
+                let Some(epoch) =
+                    self.accept_remote_clipboard_generation(peer_id, binding.session_id, sequence)
+                else {
                     self.reject_file_offer(peer_id, &binding, "clipboard offer was superseded");
                     return;
                 };
@@ -361,17 +362,14 @@ impl Engine {
             && !transfer.finalized
             && !is_terminal_status(transfer.snapshot.status)
             && let ManagedFileTransferRole::Outgoing {
-                accepted,
-                started,
-                ..
+                accepted, started, ..
             } = &mut transfer.role
             && outgoing_accept_is_allowed(
                 transfer.finalized,
                 transfer.snapshot.status,
                 *accepted,
                 *started,
-            )
-        {
+            ) {
             *accepted = true;
             transfer.snapshot.status = FileTransferStatus::Preparing;
             true
@@ -386,27 +384,34 @@ impl Engine {
     }
 
     fn start_file_preparation(&mut self, transfer_id: FileTransferId) {
-        let task = self.file_transfers.get_mut(&transfer_id).and_then(|transfer| {
-            if transfer.finalized || is_terminal_status(transfer.snapshot.status) {
-                return None;
-            }
-            let ManagedFileTransferRole::Outgoing {
-                paths,
-                preparing,
-                started,
-                ..
-            } = &mut transfer.role
-            else {
-                return None;
-            };
-            if *preparing || *started {
-                return None;
-            }
-            let paths = paths.take()?;
-            *preparing = true;
-            transfer.snapshot.status = FileTransferStatus::Preparing;
-            Some((transfer.binding.clone(), paths, transfer.cancellation.clone()))
-        });
+        let task = self
+            .file_transfers
+            .get_mut(&transfer_id)
+            .and_then(|transfer| {
+                if transfer.finalized || is_terminal_status(transfer.snapshot.status) {
+                    return None;
+                }
+                let ManagedFileTransferRole::Outgoing {
+                    paths,
+                    preparing,
+                    started,
+                    ..
+                } = &mut transfer.role
+                else {
+                    return None;
+                };
+                if *preparing || *started {
+                    return None;
+                }
+                let paths = paths.take()?;
+                *preparing = true;
+                transfer.snapshot.status = FileTransferStatus::Preparing;
+                Some((
+                    transfer.binding.clone(),
+                    paths,
+                    transfer.cancellation.clone(),
+                ))
+            });
         let Some((binding, paths, cancellation)) = task else {
             return;
         };
@@ -417,14 +422,10 @@ impl Engine {
             let reporter = move |progress| {
                 let _ = progress_tx.try_send(NetworkEvent::TransferProgress(progress));
             };
-            let result = crate::file_transfer::prepare_transfer(
-                binding,
-                &paths,
-                &cancellation,
-                &reporter,
-            )
-            .await
-            .map_err(|error| error.to_string());
+            let result =
+                crate::file_transfer::prepare_transfer(binding, &paths, &cancellation, &reporter)
+                    .await
+                    .map_err(|error| error.to_string());
             let _ = event_tx
                 .send(NetworkEvent::TransferPrepared(result, transfer_id))
                 .await;
@@ -453,21 +454,24 @@ impl Engine {
         let Some(transfer_id) = candidate else {
             return;
         };
-        let items = self.file_transfers.get_mut(&transfer_id).and_then(|transfer| {
-            let ManagedFileTransferRole::Incoming {
-                items,
-                native_drag_started,
-                ..
-            } = &mut transfer.role
-            else {
-                return None;
-            };
-            if *native_drag_started {
-                return None;
-            }
-            *native_drag_started = true;
-            Some(items.clone())
-        });
+        let items = self
+            .file_transfers
+            .get_mut(&transfer_id)
+            .and_then(|transfer| {
+                let ManagedFileTransferRole::Incoming {
+                    items,
+                    native_drag_started,
+                    ..
+                } = &mut transfer.role
+                else {
+                    return None;
+                };
+                if *native_drag_started {
+                    return None;
+                }
+                *native_drag_started = true;
+                Some(items.clone())
+            });
         let Some(items) = items else {
             return;
         };
@@ -489,7 +493,6 @@ impl Engine {
                     receiving_handle,
                 );
             }
-            sleep(Duration::from_millis(40)).await;
         }
         let active = self
             .file_transfers
@@ -504,24 +507,45 @@ impl Engine {
             .ok_or_else(|| "native file dragging is unavailable".to_owned())
             .and_then(|bridge| bridge.begin_drag(&transfer_id.to_string(), &items));
         if let Err(error) = result {
-            if needs_button_down {
-                if let Some(receiving) = self.receiving.as_mut() {
-                    receiving.pressed_buttons.remove(&input_event::BTN_LEFT);
-                }
-                if let Some(emulation) = self.emulation.as_ref() {
-                    let _ = emulation.consume(
-                        input_event::Event::Pointer(input_event::PointerEvent::Button {
-                            time: 0,
-                            button: input_event::BTN_LEFT,
-                            state: 0,
-                        }),
-                        receiving_handle,
-                    );
-                }
-            }
             self.notify_file_failure(transfer_id, &error);
             self.fail_file_transfer(transfer_id, error);
         }
     }
 
+    fn release_remote_drag_button(&mut self, transfer_id: FileTransferId) {
+        let Some(peer_id) = self.file_transfers.get(&transfer_id).and_then(|transfer| {
+            (transfer.snapshot.trigger == FileTransferTrigger::DragDrop
+                && transfer.snapshot.status == FileTransferStatus::WaitingForDrop
+                && matches!(
+                    transfer.role,
+                    ManagedFileTransferRole::Incoming {
+                        native_drag_started: true,
+                        ..
+                    }
+                ))
+            .then_some(transfer.peer_id)
+        }) else {
+            return;
+        };
+        let active = self
+            .receiving
+            .as_ref()
+            .is_some_and(|receiving| self.peer_id_for_connection(receiving.device_id) == peer_id);
+        if !active {
+            return;
+        }
+        if let Some(receiving) = self.receiving.as_mut()
+            && receiving.pressed_buttons.remove(&input_event::BTN_LEFT)
+            && let Some(emulation) = self.emulation.as_ref()
+        {
+            let _ = emulation.consume(
+                input_event::Event::Pointer(input_event::PointerEvent::Button {
+                    time: 0,
+                    button: input_event::BTN_LEFT,
+                    state: 0,
+                }),
+                receiving.return_handle,
+            );
+        }
+    }
 }

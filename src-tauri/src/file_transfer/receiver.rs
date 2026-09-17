@@ -21,6 +21,7 @@ const HASH_BUFFER_SIZE: usize = 256 * 1024;
 
 struct ReceiveFile {
     entry: ManifestEntry,
+    destination_path: NormalizedRelativePath,
     final_path: PathBuf,
     partial_path: PathBuf,
     offset: u64,
@@ -146,6 +147,7 @@ where
     if let Some(offered) = offered {
         super::manifest::validate_offered_roots(&manifest, offered)?;
     }
+    let destinations = super::destination::DestinationRoots::new(offered)?;
     report(
         progress,
         id,
@@ -155,8 +157,15 @@ where
         None,
     );
     prepare_destination_root(destination).await?;
-    let mut files =
-        prepare_receive_files(destination, &manifest, cancellation, progress, id).await?;
+    let mut files = prepare_receive_files(
+        destination,
+        &manifest,
+        &destinations,
+        cancellation,
+        progress,
+        id,
+    )
+    .await?;
     let offsets = files
         .iter()
         .map(|file| ResumeOffset {
@@ -297,7 +306,7 @@ async fn open_partial(
     if file.completed {
         return Ok(None);
     }
-    ensure_parent_tree(destination, &file.entry.path).await?;
+    ensure_parent_tree(destination, &file.destination_path).await?;
     validate_partial(&file.partial_path, offset).await?;
     Ok(Some(
         OpenOptions::new()
@@ -321,7 +330,7 @@ async fn finalize_file(
     output.flush().await?;
     output.sync_all().await?;
     drop(output);
-    ensure_parent_tree(destination, &file.entry.path).await?;
+    ensure_parent_tree(destination, &file.destination_path).await?;
     if metadata_if_exists(&file.final_path).await?.is_some() {
         return Err(TransferError::DestinationExists(file.final_path.clone()));
     }
@@ -332,6 +341,7 @@ async fn finalize_file(
 async fn prepare_receive_files(
     destination: &Path,
     manifest: &TransferManifest,
+    destinations: &super::destination::DestinationRoots,
     cancellation: &CancellationToken,
     progress: &dyn ProgressReporter,
     id: TransferId,
@@ -340,12 +350,13 @@ async fn prepare_receive_files(
     let mut prepared_bytes = 0_u64;
     for entry in &manifest.entries {
         cancellation.check()?;
-        let final_path = entry.path.join_to(destination);
+        let destination_path = destinations.resolve(&entry.path)?;
+        let final_path = destination_path.join_to(destination);
         if entry.kind == ManifestEntryKind::Directory {
             ensure_directory(&final_path).await?;
             continue;
         }
-        ensure_parent_tree(destination, &entry.path).await?;
+        ensure_parent_tree(destination, &destination_path).await?;
         let partial_path = partial_path(&final_path, id, &entry.path)?;
         let expected = entry
             .sha256
@@ -368,6 +379,7 @@ async fn prepare_receive_files(
             }
             files.push(ReceiveFile {
                 entry: entry.clone(),
+                destination_path,
                 final_path,
                 partial_path,
                 offset: entry.size,
@@ -389,6 +401,7 @@ async fn prepare_receive_files(
         .await?;
         files.push(ReceiveFile {
             entry: entry.clone(),
+            destination_path,
             final_path,
             partial_path,
             offset,

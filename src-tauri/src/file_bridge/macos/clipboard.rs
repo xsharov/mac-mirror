@@ -6,6 +6,28 @@ use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSPasteboard, NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 
+pub(super) fn read_observation() -> Result<(isize, bool), String> {
+    autoreleasepool(|_| {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        let classes = NSArray::from_slice(&[NSURL::class()]);
+        let file_urls_only = NSNumber::new_bool(true);
+        let options = NSDictionary::from_slices(
+            &[unsafe { NSPasteboardURLReadingFileURLsOnlyKey }],
+            &[file_urls_only.as_ref()],
+        );
+        for _ in 0..3 {
+            let before = pasteboard.changeCount();
+            let contains_files =
+                unsafe { pasteboard.canReadObjectForClasses_options(&classes, Some(&options)) };
+            let after = pasteboard.changeCount();
+            if before == after {
+                return Ok((after, contains_files));
+            }
+        }
+        Err("clipboard changed while its generation was sampled".to_owned())
+    })
+}
+
 pub(super) fn read_snapshot() -> Result<(isize, Vec<PathBuf>), String> {
     autoreleasepool(|_| {
         let pasteboard = NSPasteboard::generalPasteboard();
