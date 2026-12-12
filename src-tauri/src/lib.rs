@@ -46,12 +46,20 @@ struct UpdatePeerRequest {
     edge: Option<Edge>,
     #[serde(default)]
     enabled: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_field")]
     monitor_id: Option<Option<String>>,
-    #[serde(default)]
-    local_source: Option<Option<u32>>,
-    #[serde(default)]
-    remote_source: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present_field")]
+    local_source: Option<Option<u16>>,
+    #[serde(default, deserialize_with = "present_field")]
+    remote_source: Option<Option<u16>>,
+}
+
+fn present_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -121,10 +129,10 @@ fn update_peer(
         peer.monitor_id = monitor_id.filter(|id| !id.trim().is_empty());
     }
     if let Some(source) = request.local_source {
-        peer.local_source = source;
+        peer.local_source = source.map(u32::from);
     }
     if let Some(source) = request.remote_source {
-        peer.remote_source = source;
+        peer.remote_source = source.map(u32::from);
     }
     state
         .engine
@@ -380,5 +388,29 @@ fn validate_address(address: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("enter a numeric LAN IP address, optionally followed by :port".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn monitor_patch_distinguishes_cleared_values_from_omitted_fields() {
+        let id = DeviceId::new();
+        let patch: UpdatePeerRequest = serde_json::from_value(json!({
+            "id": id, "localSource": null, "remoteSource": 0
+        }))
+        .unwrap();
+        assert_eq!(patch.local_source, Some(None));
+        assert_eq!(patch.remote_source, Some(Some(0)));
+        assert_eq!(patch.monitor_id, None);
+        assert!(
+            serde_json::from_value::<UpdatePeerRequest>(json!({
+                "id": id, "remoteSource": 65536
+            }))
+            .is_err()
+        );
     }
 }

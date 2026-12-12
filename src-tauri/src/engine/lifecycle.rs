@@ -1,25 +1,20 @@
 impl Engine {
-    async fn new(
+    fn unstarted(
         store: ConfigStore,
         settings: AppSettings,
         command_rx: Receiver<EngineCommand>,
+        monitor_tx: Sender<(String, u16)>,
     ) -> Self {
         let snapshot = EngineSnapshot::starting(settings.clone());
         let (event_tx, event_rx) = tokio_mpsc::channel(INPUT_QUEUE);
-        let watched_queue = event_tx.clone();
-        diagnostics::observe_queue(Gauge::Network, move || {
-            watched_queue.max_capacity() - watched_queue.capacity()
-        });
-        let clipboard = ClipboardService::start(settings.clipboard_enabled).ok();
-        let monitor_tx = start_monitor_worker();
-        let mut engine = Self {
+        Self {
             store,
             settings,
             command_rx,
             snapshot,
             capture: None,
             emulation: None,
-            clipboard,
+            clipboard: None,
             file_bridge: None,
             connections: HashMap::new(),
             file_transfers: HashMap::new(),
@@ -40,7 +35,20 @@ impl Engine {
             monitor_tx,
             shutdown_reply: None,
             shutting_down: false,
-        };
+        }
+    }
+
+    async fn new(
+        store: ConfigStore,
+        settings: AppSettings,
+        command_rx: Receiver<EngineCommand>,
+    ) -> Self {
+        let mut engine = Self::unstarted(store, settings, command_rx, start_monitor_worker());
+        let watched_queue = engine.event_tx.clone();
+        diagnostics::observe_queue(Gauge::Network, move || {
+            watched_queue.max_capacity() - watched_queue.capacity()
+        });
+        engine.clipboard = ClipboardService::start(engine.settings.clipboard_enabled).ok();
         engine.initialize_platform().await;
         engine.start_network().await;
         diagnostics::event(

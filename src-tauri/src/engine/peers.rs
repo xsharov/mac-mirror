@@ -48,12 +48,17 @@ impl Engine {
     }
 
     async fn approve(&mut self, id: DeviceId) -> Result<(), String> {
+        if !self.pending.contains_key(&id) {
+            return Err("approval request no longer exists".to_owned());
+        }
+        let mut settings = self.settings.clone();
+        settings.approve(id);
+        self.persist(&settings)?;
+        self.settings = settings;
         let pending = self
             .pending
             .remove(&id)
             .ok_or("approval request no longer exists")?;
-        self.settings.approve(id);
-        self.persist()?;
         self.accept_connection(
             pending.hello,
             pending.address,
@@ -93,8 +98,10 @@ impl Engine {
             return Err("a peer with this address already exists".to_owned());
         }
         let id = peer.id;
-        self.settings.peers.push(peer.clone());
-        self.persist()?;
+        let mut settings = self.settings.clone();
+        settings.peers.push(peer.clone());
+        self.persist(&settings)?;
+        self.settings = settings;
         self.rebuild_capture_barriers().await;
         self.refresh_snapshot();
         if peer.enabled && self.connection_key_for_peer(id).is_none() {
@@ -108,6 +115,9 @@ impl Engine {
         let id = peer.id;
         let endpoint_changed =
             self.settings.peer(id).ok_or("peer not found")?.address != peer.address;
+        let mut settings = self.settings.clone();
+        *settings.peer_mut(id).ok_or("peer not found")? = peer.clone();
+        self.persist(&settings)?;
         let connection_id = self.connection_key_for_peer(id);
         if !enabled || endpoint_changed {
             self.fail_file_transfers_for_peer(id, "peer configuration changed");
@@ -130,9 +140,7 @@ impl Engine {
                 self.connections.remove(&connection_id);
             }
         }
-        let existing = self.settings.peer_mut(id).ok_or("peer not found")?;
-        *existing = peer.clone();
-        self.persist()?;
+        self.settings = settings;
         self.rebuild_capture_barriers().await;
         self.refresh_snapshot();
         if enabled && self.connection_key_for_peer(id).is_none() {
@@ -142,9 +150,14 @@ impl Engine {
     }
 
     async fn remove_peer(&mut self, id: DeviceId) -> Result<(), String> {
+        let mut settings = self.settings.clone();
+        settings.remove_peer(id).ok_or("peer not found")?;
+        self.persist(&settings)?;
         let connection_id = self.connection_key_for_peer(id);
         self.fail_file_transfers_for_peer(id, "peer was removed");
-        self.release_control().await;
+        if self.control.as_ref().is_some_and(|control| control.active_peer == id) {
+            self.release_control().await;
+        }
         if let Some(connection_id) = connection_id {
             if self
                 .receiving
@@ -156,8 +169,7 @@ impl Engine {
             }
             self.connections.remove(&connection_id);
         }
-        self.settings.remove_peer(id).ok_or("peer not found")?;
-        self.persist()?;
+        self.settings = settings;
         self.rebuild_capture_barriers().await;
         self.refresh_snapshot();
         Ok(())
@@ -176,16 +188,20 @@ impl Engine {
             return Err("listen port must be between 1 and 65535".to_owned());
         }
         protocol::validate_device_name(device_name.trim()).map_err(|error| error.to_string())?;
-        self.settings.device_name = device_name.trim().to_owned();
-        self.settings.listen_port = listen_port;
-        self.settings.clipboard_enabled = clipboard_enabled;
-        self.settings.clipboard_shortcuts = clipboard_shortcuts;
-        self.settings.windows_layout_switch = windows_layout_switch;
-        self.settings.linear_mouse_movement = linear_mouse_movement;
+        let settings = AppSettings {
+            device_name: device_name.trim().to_owned(),
+            listen_port,
+            clipboard_enabled,
+            clipboard_shortcuts,
+            windows_layout_switch,
+            linear_mouse_movement,
+            ..self.settings.clone()
+        };
+        self.persist(&settings)?;
+        self.settings = settings;
         if let Some(clipboard) = &self.clipboard {
             let _ = clipboard.set_enabled(clipboard_enabled);
         }
-        self.persist()?;
         self.refresh_snapshot();
         Ok(())
     }

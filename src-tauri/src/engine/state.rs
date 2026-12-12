@@ -144,9 +144,9 @@ impl Engine {
             .collect();
     }
 
-    fn persist(&mut self) -> Result<(), String> {
+    fn persist(&self, settings: &AppSettings) -> Result<(), String> {
         self.store
-            .save(&self.settings)
+            .save(settings)
             .map_err(|error| error.to_string())
     }
 

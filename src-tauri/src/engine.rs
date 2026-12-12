@@ -367,3 +367,6 @@ include!("engine/state.rs");
 include!("engine/network.rs");
 
 include!("engine/helpers.rs");
+
+#[cfg(test)]
+mod session_tests;
