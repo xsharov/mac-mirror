@@ -13,6 +13,7 @@ mod permissions;
 mod protocol;
 mod startup;
 mod tray;
+mod updates;
 
 use engine::{EngineHandle, EngineSnapshot};
 use model::{ClipboardShortcuts, DeviceId, Edge, PeerConfig};
@@ -271,9 +272,13 @@ pub fn run() {
         tauri_plugin_autostart::MacosLauncher::LaunchAgent,
         Some(vec!["--minimized"]),
     ));
+    #[cfg(any(windows, target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let app = builder
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            updates::check_app_update,
+            updates::install_app_update,
             diagnostics::get_input_diagnostics,
             diagnostics::save_input_diagnostics,
             diagnostics::open_input_diagnostics_folder,

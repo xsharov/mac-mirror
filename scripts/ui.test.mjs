@@ -46,6 +46,8 @@ function fixture(role) {
       case "get_permissions": return { accessibility: true, inputMonitoring: true, inputControl: false, macos: role === "sender" };
       case "get_startup_state": return { supported: role === "receiver", enabled: false };
       case "get_input_diagnostics": return { directory: "/logs", version: "test", platform: role };
+      case "check_app_update": return { current: "0.2.1", available: role === "sender" ? "0.2.2" : null };
+      case "install_app_update": return;
       case "list_monitors": return [{ id: "screen", name: "Studio monitor", currentInput: 15 }];
       case "get_audio_role": return role;
       case "get_receiver_snapshot": return { status: "listening", port: 49151, bufferMilliseconds: 120 };
@@ -97,6 +99,21 @@ function fixture(role) {
       reachable(role === "receiver" ? "#audioReceiverPort" : "#audioSenderStart");
       find("#settingsTab").click();
       fits(".setup-grid");
+      fits("#settingsView .view-heading");
+      check(find("#updateVersion").textContent === "Mac Mirror 0.2.1", "Current version missing");
+      check(!calls.some(({name}) => name === "install_app_update"), "Update installed without a click");
+      check(find("#updateBadge").hidden === (role !== "sender"), "Incorrect update notification");
+      if (role === "sender") {
+        reachable("#installUpdateButton");
+        find("#installUpdateButton").click();
+        find("#installUpdateButton").click();
+        check(calls.filter(({name, args}) => name === "install_app_update" && args.version === "0.2.2").length === 1,
+          "Update must install the displayed version exactly once");
+      } else {
+        reachable("#checkUpdateButton");
+        find("#checkUpdateButton").click();
+        check(calls.filter(({name}) => name === "check_app_update").length === 2, "Update check missing");
+      }
       reachable("#settingsForm button");
       reachable("#saveDiagnosticsButton");
       reachable("#openDiagnosticsButton");

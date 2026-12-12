@@ -29,7 +29,7 @@
         </button>
         <button class="view-tab" id="settingsTab" type="button" role="tab" aria-controls="settingsView" aria-selected="false" tabindex="-1" data-view="settings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.6a7 7 0 0 0-.7-1.6l1-1.8-2.1-2.1-1.8 1a7 7 0 0 0-1.6-.7l-.6-2h-3l-.6 2a7 7 0 0 0-1.6.7l-1.8-1-2.1 2.1 1 1.8a7 7 0 0 0-.7 1.6l-2 .6v3l2 .6a7 7 0 0 0 .7 1.6l-1 1.8 2.1 2.1 1.8-1a7 7 0 0 0 1.6.7l.6 2h3l.6-2a7 7 0 0 0 1.6-.7l1.8 1 2.1-2.1-1-1.8a7 7 0 0 0 .7-1.6l2-.6Z"/></svg>
-          Settings
+          Settings<span id="updateBadge" aria-label="Update available" hidden></span>
         </button>
       </nav>
 
@@ -202,6 +202,11 @@
       <section class="workspace-view settings-view" id="settingsView" role="tabpanel" aria-labelledby="settingsTab" data-view-panel="settings" hidden>
         <div class="view-heading">
           <div><span class="eyebrow">Configuration</span><h1 id="setupTitle">Settings</h1><p>Network identity, shortcuts, displays, and permissions.</p></div>
+          <div class="app-updates">
+            <div><strong id="updateVersion">Mac Mirror</strong><p id="updateStatus" role="status">Checking for updates…</p></div>
+            <button type="button" class="button button-compact button-secondary" id="checkUpdateButton" disabled>Check for updates</button>
+            <button type="button" class="button button-compact button-primary" id="installUpdateButton" hidden>Update and restart</button>
+          </div>
         </div>
         <div class="setup-grid">
           <article class="setup-card settings-card">
@@ -284,6 +289,7 @@
   <script src="./monitor-settings.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./startup.js" defer></script>
+  <script src="./updates.js" defer></script>
   <script src="./audio.js" defer></script>
   <script src="./diagnostics.js" defer></script>
 </body>

@@ -6,6 +6,11 @@
 /src-tauri/gen/schemas
 /.DS_Store
 *.log
+*.key
+*.p12
+*.pfx
+*.pem
+.env
 
 # Project-local tooling
 MEMPALACE.md

@@ -1,0 +1,28 @@
+.app-updates {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  text-align: right;
+  font-size: 11px;
+}
+
+.app-updates div {
+  max-width: 290px;
+  overflow-wrap: anywhere;
+}
+
+.app-updates button {
+  flex: none;
+}
+
+.app-updates .is-error {
+  color: var(--danger);
+}
+
+#updateBadge {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
