@@ -8,48 +8,59 @@ impl Engine {
                 reader,
                 admission,
             } => {
+                if !self.inbound_enabled(&hello, address) {
+                    return;
+                }
                 if self.settings.is_approved(hello.device_id) {
                     self.accept_connection(hello, address, writer, reader).await;
                 } else {
                     if !pending_has_capacity(
                         self.pending
-                            .iter()
-                            .filter(|(id, _)| **id != hello.device_id)
-                            .map(|(_, pending)| pending.address.ip()),
+                            .values()
+                            .filter(|pending| pending.hello.device_id != hello.device_id)
+                            .map(|pending| pending.address.ip()),
                         address.ip(),
                     ) {
                         return;
                     }
+                    self.pending
+                        .retain(|_, pending| pending.hello.device_id != hello.device_id);
                     self.pending.insert(
-                        hello.device_id,
+                        uuid::Uuid::new_v4(),
                         PendingConnection {
-                            hello: hello.clone(),
+                            hello,
                             address,
                             writer,
                             reader,
                             requested_at: std::time::Instant::now(),
+                            requested_at_ms: now_ms(),
                             _admission: admission,
                         },
                     );
                     self.refresh_snapshot();
                 }
             }
-            NetworkEvent::Connected(connection) => {
-                self.install_connection(connection).await;
+            NetworkEvent::ConnectResult(id, attempt, result) => {
+                if self
+                    .connecting
+                    .get(&id)
+                    .is_none_or(|task| task.id() != attempt)
+                {
+                    return;
+                }
+                self.connecting.remove(&id);
+                match result {
+                    Ok(connection) => self.install_connection(connection).await,
+                    Err(_) if self.connection_key_for_peer(id).is_some() => {}
+                    Err(ConnectError::Failed(error)) => self.disconnect(id, error).await,
+                    Err(ConnectError::Rejected(error)) => {
+                        self.set_peer_status(id, PeerStatus::Error, Some(error));
+                    }
+                }
             }
             NetworkEvent::Wire(id, session_id, message) => {
                 if self.valid_session(id, session_id) {
                     self.handle_wire(id, message).await;
-                }
-            }
-            NetworkEvent::ConnectFailed(id, error) => {
-                if !self.connections.contains_key(&id) {
-                    self.disconnect(id, error).await;
-                }
-            }
-            NetworkEvent::Rejected(id, error) => {
-                if !self.connections.contains_key(&id) {
-                    self.set_peer_status(id, PeerStatus::Error, Some(error));
                 }
             }
             NetworkEvent::Disconnected(id, session_id, error) => {

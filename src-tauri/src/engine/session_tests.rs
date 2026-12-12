@@ -45,3 +45,172 @@ async fn failed_saves_keep_the_running_configuration_intact() {
     assert_eq!(engine.settings, before);
     assert_eq!(engine.snapshot.settings, before);
 }
+
+#[test]
+fn endpoints_are_ipv4_with_a_nonzero_port() {
+    assert_eq!(
+        normalize_address("192.0.2.1", 4242),
+        normalize_address("192.0.2.1:4242", 9000)
+    );
+    for invalid in ["::1", "[::1]:4242", "0.0.0.0", "192.0.2.1:0", "hostname"] {
+        assert!(normalize_address(invalid, 4242).is_err());
+    }
+}
+
+#[tokio::test]
+async fn ignores_late_approval_after_disable_and_reenable() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut peer = PeerConfig::new(address.to_string(), Edge::Right);
+            let mut engine = test_engine(&directory.path().join("config.json"), vec![peer.clone()]);
+            engine.spawn_connect(peer.clone());
+            let attempt = engine.connecting[&peer.id].id();
+            engine.spawn_connect(peer.clone());
+            assert_eq!(attempt, engine.connecting[&peer.id].id());
+            let (mut stream, _) = timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                protocol::read_handshake_frame(&mut stream).await.unwrap(),
+                Some(WireMessage::Hello { .. })
+            ));
+            protocol::write_handshake_frame(
+                &mut stream,
+                &WireMessage::Approved {
+                    session_id: 23,
+                    device_id: DeviceId::new(),
+                    device_name: "test".into(),
+                    udp_port: address.port(),
+                },
+            )
+            .await
+            .unwrap();
+            let late = timeout(Duration::from_secs(2), engine.event_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(late, NetworkEvent::ConnectResult(_, _, Ok(_))));
+            peer.enabled = false;
+            engine.update_peer(peer.clone()).await.unwrap();
+            assert!(engine.connecting.is_empty());
+            peer.enabled = true;
+            engine.update_peer(peer.clone()).await.unwrap();
+            let new_attempt = engine.connecting[&peer.id].id();
+            assert_ne!(attempt, new_attempt);
+            engine.handle_network(late).await;
+            assert!(engine.connections.is_empty());
+            assert_eq!(engine.connecting[&peer.id].id(), new_attempt);
+            engine.remove_peer(peer.id).await.unwrap();
+            assert!(engine.connecting.is_empty());
+        })
+        .await;
+}
+
+async fn inbound(device_id: DeviceId, udp_port: u16) -> (TcpStream, NetworkEvent) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (stream, address) = listener.accept().await.unwrap();
+    let (reader, writer) = tokio::io::split(stream);
+    let admission = AdmissionLimiter::default()
+        .try_acquire(address.ip())
+        .unwrap();
+    (
+        client,
+        NetworkEvent::InboundHello {
+            hello: Hello {
+                device_id,
+                device_name: "remote".into(),
+                udp_port,
+            },
+            address,
+            writer,
+            reader,
+            admission,
+        },
+    )
+}
+
+#[tokio::test]
+async fn approval_only_applies_to_the_displayed_request() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(&directory.path().join("config.json"), vec![]);
+            let id = DeviceId::new();
+            let (_first, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let first = engine.snapshot.pending_approvals[0].request_id;
+            let (_second, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let second = engine.snapshot.pending_approvals[0].request_id;
+            assert_ne!(first, second);
+            assert!(engine.approve(first).await.is_err());
+            assert!(engine.reject(first).await.is_err());
+            assert!(!engine.settings.is_approved(id));
+            assert_eq!(engine.pending.len(), 1);
+            engine.approve(second).await.unwrap();
+            assert!(engine.store.load().unwrap().is_approved(id));
+            assert_eq!(engine.connections.len(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_disabled_device_cannot_reconnect_using_a_previous_approval() {
+    let directory = tempdir().unwrap();
+    let mut peer = PeerConfig::new("127.0.0.1", Edge::Right);
+    peer.enabled = false;
+    let mut engine = test_engine(&directory.path().join("config.json"), vec![peer]);
+    let id = DeviceId::new();
+    engine.settings.approve(id);
+    let (_client, hello) = inbound(id, 4242).await;
+    engine.handle_network(hello).await;
+    assert!(engine.connections.is_empty());
+    assert!(engine.pending.is_empty());
+    assert!(
+        engine
+            .add_peer(PeerConfig::new("127.0.0.1:4242", Edge::Left))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn oversized_udp_does_not_stop_input_or_pass_as_a_truncated_event() {
+    LocalSet::new()
+        .run_until(async {
+            let receiver = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+            let destination = receiver.local_addr().unwrap();
+            let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let (tx, mut rx) = tokio_mpsc::channel(2);
+            let task = spawn_udp_receiver(receiver, tx);
+            let motion = protocol::InputEvent::Pointer(protocol::PointerEvent::Motion {
+                time: 0,
+                dx: 1.0,
+                dy: 2.0,
+            });
+            let packet = |sequence| {
+                protocol::encode_datagram(&InputDatagram::new(1, 2, sequence, motion)).unwrap()
+            };
+            let mut oversized = packet(1).as_ref().to_vec();
+            oversized.resize(2048, 0);
+            sender.send_to(&oversized, destination).await.unwrap();
+            sender
+                .send_to(packet(2).as_ref(), destination)
+                .await
+                .unwrap();
+            let event = timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(event, NetworkEvent::Input(_, input, _) if input.sequence == 2));
+            task.abort();
+        })
+        .await;
+}

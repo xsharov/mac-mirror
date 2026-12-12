@@ -22,24 +22,40 @@ fn start_monitor_worker() -> Sender<(String, u16)> {
 }
 
 fn normalize_address(address: &str, default_port: u16) -> Result<SocketAddr, String> {
-    if let Ok(address) = address.parse() {
-        return Ok(address);
+    let address = address
+        .parse::<std::net::SocketAddrV4>()
+        .or_else(|_| {
+            address
+                .parse::<Ipv4Addr>()
+                .map(|ip| std::net::SocketAddrV4::new(ip, default_port))
+        })
+        .map_err(|_| "enter a numeric LAN IPv4 address, optionally followed by :port")?;
+    if address.port() == 0
+        || address.ip().is_unspecified()
+        || address.ip().is_multicast()
+        || address.ip().is_broadcast()
+    {
+        return Err("enter a device IPv4 address and a port between 1 and 65535".to_owned());
     }
-    let ip: IpAddr = address
-        .parse()
-        .map_err(|_| "peer address must be a numeric LAN IP or IP:port")?;
-    Ok(SocketAddr::new(ip, default_port))
+    Ok(SocketAddr::V4(address))
 }
 
 fn local_addresses() -> Vec<String> {
     let mut addresses = HashSet::new();
-    if let Ok(ip) = local_ip_address::local_ip() {
-        addresses.insert(ip.to_string());
+    if let Ok(IpAddr::V4(ip)) = local_ip_address::local_ip() {
+        addresses.insert(ip);
     }
     if let Ok(map) = local_ip_address::list_afinet_netifas() {
-        addresses.extend(map.into_iter().map(|(_, ip)| ip.to_string()));
+        addresses.extend(map.into_iter().filter_map(|(_, ip)| match ip {
+            IpAddr::V4(ip) => Some(ip),
+            IpAddr::V6(_) => None,
+        }));
     }
-    let mut addresses = addresses.into_iter().collect::<Vec<_>>();
+    let mut addresses = addresses
+        .into_iter()
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .map(|ip| ip.to_string())
+        .collect::<Vec<_>>();
     addresses.sort();
     addresses
 }
@@ -87,13 +103,11 @@ fn invert_scroll(event: protocol::InputEvent) -> protocol::InputEvent {
             time,
             axis: 0,
             value,
-        }) => {
-            protocol::InputEvent::Pointer(protocol::PointerEvent::Axis {
-                time,
-                axis: 0,
-                value: -value,
-            })
-        }
+        }) => protocol::InputEvent::Pointer(protocol::PointerEvent::Axis {
+            time,
+            axis: 0,
+            value: -value,
+        }),
         protocol::InputEvent::Pointer(protocol::PointerEvent::AxisDiscrete120 {
             axis: 0,
             value,

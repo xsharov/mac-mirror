@@ -83,6 +83,7 @@ async fn queued_and_pending_connections_keep_admission_until_dropped() {
                 PendingConnection {
                     hello, address, writer, reader,
                     requested_at: std::time::Instant::now(),
+                    requested_at_ms: now_ms(),
                     _admission: admission,
                 }
             }

@@ -1,4 +1,12 @@
 impl Engine {
+    fn inbound_enabled(&self, hello: &Hello, address: SocketAddr) -> bool {
+        hello.device_id != self.settings.device_id
+            && hello.udp_port != 0
+            && self
+                .peer_at(SocketAddr::new(address.ip(), hello.udp_port))
+                .is_none_or(|peer| peer.enabled)
+    }
+
     async fn accept_connection(
         &mut self,
         hello: Hello,
@@ -24,15 +32,8 @@ impl Engine {
             return;
         }
         let key_id = self
-            .settings
-            .peers
-            .iter()
-            .find_map(|peer| {
-                normalize_address(&peer.address, self.settings.listen_port)
-                    .ok()
-                    .filter(|peer_address| peer_address.ip() == address.ip())
-                    .map(|_| peer.id)
-            })
+            .peer_at(SocketAddr::new(address.ip(), hello.udp_port))
+            .map(|peer| peer.id)
             .unwrap_or(hello.device_id);
         let connection = make_connection(
             key_id,
@@ -47,12 +48,19 @@ impl Engine {
         self.install_connection(connection).await;
     }
 
-    async fn approve(&mut self, id: DeviceId) -> Result<(), String> {
-        if !self.pending.contains_key(&id) {
-            return Err("approval request no longer exists".to_owned());
+    async fn approve(&mut self, id: uuid::Uuid) -> Result<(), String> {
+        let pending = self
+            .pending
+            .get(&id)
+            .ok_or("approval request no longer exists")?;
+        if pending.requested_at.elapsed() >= APPROVAL_TIMEOUT
+            || !self.inbound_enabled(&pending.hello, pending.address)
+        {
+            self.pending.remove(&id);
+            return Err("approval request is no longer valid".to_owned());
         }
         let mut settings = self.settings.clone();
-        settings.approve(id);
+        settings.approve(pending.hello.device_id);
         self.persist(&settings)?;
         self.settings = settings;
         let pending = self
@@ -69,7 +77,7 @@ impl Engine {
         Ok(())
     }
 
-    async fn reject(&mut self, id: DeviceId) -> Result<(), String> {
+    async fn reject(&mut self, id: uuid::Uuid) -> Result<(), String> {
         let mut pending = self
             .pending
             .remove(&id)
@@ -89,12 +97,8 @@ impl Engine {
     }
 
     async fn add_peer(&mut self, peer: PeerConfig) -> Result<DeviceId, String> {
-        if self
-            .settings
-            .peers
-            .iter()
-            .any(|existing| existing.address == peer.address)
-        {
+        let address = normalize_address(&peer.address, self.settings.listen_port)?;
+        if self.peer_at(address).is_some() {
             return Err("a peer with this address already exists".to_owned());
         }
         let id = peer.id;
@@ -104,7 +108,13 @@ impl Engine {
         self.settings = settings;
         self.rebuild_capture_barriers().await;
         self.refresh_snapshot();
-        if peer.enabled && self.connection_key_for_peer(id).is_none() {
+        if !peer.enabled {
+            if let Some(key) = self.connection_key_for_peer(id) {
+                self.connections.remove(&key);
+            }
+        } else if self.connection_key_for_peer(id).is_some() {
+            self.set_peer_status(id, PeerStatus::Connected, None);
+        } else {
             self.spawn_connect(peer);
         }
         Ok(id)
@@ -115,11 +125,19 @@ impl Engine {
         let id = peer.id;
         let endpoint_changed =
             self.settings.peer(id).ok_or("peer not found")?.address != peer.address;
+        if endpoint_changed {
+            let address = normalize_address(&peer.address, self.settings.listen_port)?;
+            if self.peer_at(address).is_some_and(|other| other.id != id) {
+                return Err("a peer with this address already exists".to_owned());
+            }
+        }
         let mut settings = self.settings.clone();
         *settings.peer_mut(id).ok_or("peer not found")? = peer.clone();
         self.persist(&settings)?;
         let connection_id = self.connection_key_for_peer(id);
         if !enabled || endpoint_changed {
+            self.cancel_connect(id);
+            self.remote_clipboard_sequences.remove(&id);
             self.fail_file_transfers_for_peer(id, "peer configuration changed");
             if self
                 .control
@@ -154,8 +172,14 @@ impl Engine {
         settings.remove_peer(id).ok_or("peer not found")?;
         self.persist(&settings)?;
         let connection_id = self.connection_key_for_peer(id);
+        self.cancel_connect(id);
+        self.remote_clipboard_sequences.remove(&id);
         self.fail_file_transfers_for_peer(id, "peer was removed");
-        if self.control.as_ref().is_some_and(|control| control.active_peer == id) {
+        if self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.active_peer == id)
+        {
             self.release_control().await;
         }
         if let Some(connection_id) = connection_id {
@@ -341,13 +365,7 @@ impl Engine {
             .filter(|peer| peer.enabled)
             .cloned()
         {
-            let tx = self.event_tx.clone();
-            let settings = self.settings.clone();
-            let task = tokio::task::spawn_local(async move {
-                sleep(Duration::from_secs(2)).await;
-                connect_peer(peer, settings, tx).await;
-            });
-            self.network_tasks.push(task.abort_handle());
+            self.schedule_connect(peer, Duration::from_secs(2));
         }
     }
 

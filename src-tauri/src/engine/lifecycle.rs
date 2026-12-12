@@ -17,6 +17,7 @@ impl Engine {
             clipboard: None,
             file_bridge: None,
             connections: HashMap::new(),
+            connecting: HashMap::new(),
             file_transfers: HashMap::new(),
             next_file_transfer_order: 1,
             remote_clipboard_sequences: HashMap::new(),
@@ -208,6 +209,9 @@ impl Engine {
             bridge.shutdown();
         }
         self.pending.clear();
+        for (_, task) in self.connecting.drain() {
+            task.abort();
+        }
         self.connections.clear();
         self.udp_sender.take();
         for task in self.network_tasks.drain(..) {

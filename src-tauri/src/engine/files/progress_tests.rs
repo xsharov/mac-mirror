@@ -1,39 +1,12 @@
 use super::*;
 
 fn engine() -> Engine {
-    let settings = AppSettings::default();
-    let (_, command_rx) = std::sync::mpsc::channel();
-    let (event_tx, event_rx) = tokio_mpsc::channel(16);
-    let (monitor_tx, _) = std::sync::mpsc::channel();
-    Engine {
-        store: ConfigStore::new("unused-file-progress-test.json"),
-        snapshot: EngineSnapshot::starting(settings.clone()),
-        settings,
-        command_rx,
-        capture: None,
-        emulation: None,
-        clipboard: None,
-        file_bridge: None,
-        connections: HashMap::new(),
-        file_transfers: HashMap::new(),
-        next_file_transfer_order: 1,
-        remote_clipboard_sequences: HashMap::new(),
-        latest_clipboard_epoch: 0,
-        clipboard_arbiter: ClipboardGenerationArbiter::default(),
-        pending: HashMap::new(),
-        control: None,
-        receiving: None,
-        capture_handles: HashMap::new(),
-        next_handle: 1,
-        next_sequence: 1,
-        event_rx,
-        event_tx,
-        udp_sender: None,
-        network_tasks: Vec::new(),
-        monitor_tx,
-        shutdown_reply: None,
-        shutting_down: false,
-    }
+    Engine::unstarted(
+        ConfigStore::new("unused-file-progress-test.json"),
+        AppSettings::default(),
+        mpsc::channel().1,
+        mpsc::channel().0,
+    )
 }
 
 fn add_transfer(engine: &mut Engine, incoming: bool) -> FileTransferId {

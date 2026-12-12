@@ -55,6 +55,13 @@ impl Engine {
 
     async fn install_connection(&mut self, connection: Connection) {
         let id = connection.key_id;
+        if self
+            .connections
+            .get(&id)
+            .is_some_and(|current| current.remote_device_id != connection.remote_device_id)
+        {
+            return;
+        }
         let preferred_outbound = self.settings.device_id < connection.remote_device_id;
         let incoming_preferred = connection.outbound == preferred_outbound;
         let existing = self
@@ -77,10 +84,7 @@ impl Engine {
         }
         if let Some((existing_id, _, _)) = existing {
             let existing_peer_id = self.peer_id_for_connection(existing_id);
-            self.fail_file_transfers_for_peer(
-                existing_peer_id,
-                "connection session was replaced",
-            );
+            self.fail_file_transfers_for_peer(existing_peer_id, "connection session was replaced");
             self.remote_clipboard_sequences.remove(&existing_peer_id);
             if self
                 .control

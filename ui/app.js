@@ -52,6 +52,7 @@
     settingsDirty: false,
     settingsSignature: "",
     peerSignature: "",
+    approvalSignature: "",
     transferSignature: "",
     pendingRemove: null,
     monitorError: "",
@@ -111,7 +112,7 @@
 
   function normalizeApproval(approval) {
     return {
-      deviceId: text(value(approval, "deviceId", "device_id", "id")),
+      requestId: text(approval.requestId),
       deviceName: text(value(approval, "deviceName", "device_name", "name"), "Unknown device"),
       address: text(value(approval, "address", "host"), "Unknown address"),
       requestedAtMs: numeric(value(approval, "requestedAtMs", "requested_at_ms", "requestedAt"))
@@ -243,6 +244,9 @@
   }
 
   function renderApprovals(approvals) {
+    const signature = JSON.stringify(approvals);
+    if (signature === state.approvalSignature) return;
+    state.approvalSignature = signature;
     elements.approvalPanel.hidden = approvals.length === 0;
     elements.approvalCount.textContent = approvals.length;
     elements.approvalList.innerHTML = approvals.map((approval) => `
@@ -255,8 +259,8 @@
           </div>
         </div>
         <div class="approval-actions">
-          <button class="button button-secondary button-compact" type="button" data-approval-action="reject" data-id="${escapeHtml(approval.deviceId)}">Reject</button>
-          <button class="button button-primary button-compact" type="button" data-approval-action="approve" data-id="${escapeHtml(approval.deviceId)}">Approve</button>
+          <button class="button button-secondary button-compact" type="button" data-approval-action="reject" data-id="${escapeHtml(approval.requestId)}">Reject</button>
+          <button class="button button-primary button-compact" type="button" data-approval-action="approve" data-id="${escapeHtml(approval.requestId)}">Approve</button>
         </div>
       </article>`).join("");
   }
@@ -450,7 +454,7 @@
     if (!button) return;
     const approving = button.dataset.approvalAction === "approve";
     try {
-      await action(button, () => call(approving ? "approve_connection" : "reject_connection", { deviceId: button.dataset.id }), approving ? "Connection approved" : "Connection rejected");
+      await action(button, () => call(approving ? "approve_connection" : "reject_connection", { requestId: button.dataset.id }), approving ? "Connection approved" : "Connection rejected");
       await pollSnapshot();
     } catch (_) {}
   });

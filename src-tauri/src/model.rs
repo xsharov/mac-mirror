@@ -189,6 +189,7 @@ impl From<PeerConfig> for PeerSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingApproval {
+    pub request_id: Uuid,
     pub device_id: DeviceId,
     pub device_name: String,
     pub address: String,

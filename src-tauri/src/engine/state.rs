@@ -38,7 +38,7 @@ impl Engine {
         let address = normalize_address(&peer.address, self.settings.listen_port).ok()?;
         self.connections
             .iter()
-            .find(|(_, connection)| connection.address.ip() == address.ip())
+            .find(|(_, connection)| !connection.outbound && connection.udp_address == address)
             .map(|(id, _)| *id)
     }
 
@@ -49,23 +49,55 @@ impl Engine {
         let Some(connection) = self.connections.get(&id) else {
             return id;
         };
-        self.settings
-            .peers
-            .iter()
-            .find(|peer| {
-                normalize_address(&peer.address, self.settings.listen_port)
-                    .is_ok_and(|address| address.ip() == connection.address.ip())
-            })
+        self.peer_at(connection.udp_address)
             .map(|peer| peer.id)
             .unwrap_or(id)
     }
 
+    fn peer_at(&self, address: SocketAddr) -> Option<&PeerConfig> {
+        self.settings
+            .peers
+            .iter()
+            .find(|peer| normalize_address(&peer.address, self.settings.listen_port) == Ok(address))
+    }
+
     fn spawn_connect(&mut self, peer: PeerConfig) {
-        self.set_peer_status(peer.id, PeerStatus::Connecting, None);
+        self.schedule_connect(peer, Duration::ZERO);
+    }
+
+    fn cancel_connect(&mut self, id: DeviceId) {
+        if let Some(task) = self.connecting.remove(&id) {
+            task.abort();
+        }
+    }
+
+    fn schedule_connect(&mut self, peer: PeerConfig, delay: Duration) {
+        let id = peer.id;
+        if !peer.enabled || self.connecting.contains_key(&id) {
+            return;
+        }
+        let address = match normalize_address(&peer.address, self.settings.listen_port) {
+            Ok(address) => address,
+            Err(error) => {
+                self.set_peer_status(id, PeerStatus::Error, Some(error));
+                return;
+            }
+        };
+        if delay.is_zero() {
+            self.set_peer_status(id, PeerStatus::Connecting, None);
+        }
         let settings = self.settings.clone();
         let tx = self.event_tx.clone();
-        let task = tokio::task::spawn_local(connect_peer(peer, settings, tx));
-        self.network_tasks.push(task.abort_handle());
+        let task = tokio::task::spawn_local(async move {
+            if !delay.is_zero() {
+                sleep(delay).await;
+            }
+            let result = connect_peer(peer, address, settings, tx.clone()).await;
+            let _ = tx
+                .send(NetworkEvent::ConnectResult(id, tokio::task::id(), result))
+                .await;
+        });
+        self.connecting.insert(id, task.abort_handle());
     }
 
     fn switch_monitor(&self, id: DeviceId, local: bool) {
@@ -128,14 +160,18 @@ impl Engine {
             .collect();
         self.snapshot.pending_approvals = self
             .pending
-            .values()
-            .map(|pending| PendingApproval {
+            .iter()
+            .map(|(&request_id, pending)| PendingApproval {
+                request_id,
                 device_id: pending.hello.device_id,
                 device_name: pending.hello.device_name.clone(),
                 address: pending.address.to_string(),
-                requested_at_ms: now_ms(),
+                requested_at_ms: pending.requested_at_ms,
             })
             .collect();
+        self.snapshot
+            .pending_approvals
+            .sort_by_key(|pending| pending.requested_at_ms);
         let mut transfers = self.file_transfers.values().collect::<Vec<_>>();
         transfers.sort_by_key(|transfer| std::cmp::Reverse(transfer.order));
         self.snapshot.transfers = transfers
@@ -145,9 +181,7 @@ impl Engine {
     }
 
     fn persist(&self, settings: &AppSettings) -> Result<(), String> {
-        self.store
-            .save(settings)
-            .map_err(|error| error.to_string())
+        self.store.save(settings).map_err(|error| error.to_string())
     }
 
     fn set_error(&mut self, error: String) {

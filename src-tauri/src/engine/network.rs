@@ -25,47 +25,27 @@ fn make_connection(
     }
 }
 
+enum ConnectError {
+    Failed(String),
+    Rejected(String),
+}
+
 async fn connect_peer(
     peer: PeerConfig,
+    address: SocketAddr,
     settings: AppSettings,
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
-) {
-    let address = match normalize_address(&peer.address, settings.listen_port) {
-        Ok(address) => address,
-        Err(error) => {
-            let _ = event_tx
-                .send(NetworkEvent::ConnectFailed(peer.id, error))
-                .await;
-            return;
-        }
-    };
-    let stream = match timeout(CONNECT_TIMEOUT, TcpStream::connect(address)).await {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(error)) => {
-            let _ = event_tx
-                .send(NetworkEvent::ConnectFailed(peer.id, error.to_string()))
-                .await;
-            return;
-        }
-        Err(_) => {
-            let _ = event_tx
-                .send(NetworkEvent::ConnectFailed(
-                    peer.id,
-                    "connection timed out".to_owned(),
-                ))
-                .await;
-            return;
-        }
-    };
-    if let Err(error) = stream.set_nodelay(true) {
-        let _ = event_tx
-            .send(NetworkEvent::ConnectFailed(peer.id, error.to_string()))
-            .await;
-        return;
-    }
-    let peer_address = stream.peer_addr().unwrap_or(address);
+) -> Result<Connection, ConnectError> {
+    use ConnectError::{Failed, Rejected};
+    let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
+        .await
+        .map_err(|_| Failed("connection timed out".to_owned()))?
+        .map_err(|error| Failed(error.to_string()))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|error| Failed(error.to_string()))?;
     let (mut reader, mut writer) = tokio::io::split(stream);
-    let hello_result = timeout(
+    timeout(
         CONTROL_WRITE_TIMEOUT,
         protocol::write_handshake_frame(
             &mut writer,
@@ -77,49 +57,30 @@ async fn connect_peer(
         ),
     )
     .await
-    .map_err(|_| "handshake write timed out".to_owned())
-    .and_then(|result| result.map_err(|error| error.to_string()));
-    if let Err(error) = hello_result {
-        let _ = event_tx
-            .send(NetworkEvent::ConnectFailed(peer.id, error))
-            .await;
-        return;
-    }
-    match wait_for_approval(&mut reader).await {
-        Ok(WireMessage::Approved {
+    .map_err(|_| Failed("handshake write timed out".to_owned()))?
+    .map_err(|error| Failed(error.to_string()))?;
+    match wait_for_approval(&mut reader).await.map_err(Failed)? {
+        WireMessage::Approved {
             session_id,
             device_id,
             device_name,
             udp_port,
-        }) => {
-            let hello = Hello {
+        } if device_id != settings.device_id && udp_port != 0 => Ok(make_connection(
+            peer.id,
+            Hello {
                 device_id,
                 device_name,
                 udp_port,
-            };
-            let connection = make_connection(
-                peer.id,
-                hello,
-                peer_address,
-                session_id,
-                writer,
-                reader,
-                event_tx.clone(),
-                true,
-            );
-            let _ = event_tx.send(NetworkEvent::Connected(connection)).await;
-        }
-        Ok(WireMessage::Rejected { reason }) => {
-            let _ = event_tx.send(NetworkEvent::Rejected(peer.id, reason)).await;
-        }
-        response => {
-            let error = response
-                .err()
-                .unwrap_or_else(|| "unexpected approval response".to_owned());
-            let _ = event_tx
-                .send(NetworkEvent::ConnectFailed(peer.id, error))
-                .await;
-        }
+            },
+            address,
+            session_id,
+            writer,
+            reader,
+            event_tx,
+            true,
+        )),
+        WireMessage::Rejected { reason } => Err(Rejected(reason)),
+        _ => Err(Rejected("invalid approval response".to_owned())),
     }
 }
 
@@ -336,10 +297,33 @@ fn spawn_udp_receiver(
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
 ) -> tokio::task::AbortHandle {
     tokio::task::spawn_local(async move {
-        let mut buffer = [0_u8; protocol::MAX_DATAGRAM_SIZE];
+        let mut buffer = vec![0_u8; u16::MAX as usize];
         loop {
-            let Ok((length, address)) = socket.recv_from(&mut buffer).await else {
-                break;
+            let (length, address) = match socket.recv_from(&mut buffer).await {
+                Ok(received) => received,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => {
+                    if event_tx
+                        .send(NetworkEvent::ListenerError(format!(
+                            "UDP input receive failed: {error}"
+                        )))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    sleep(Duration::from_millis(250)).await;
+                    continue;
+                }
             };
             if let Ok(datagram) = protocol::decode_datagram(&buffer[..length]) {
                 diagnostics::count(Counter::UdpReceived);

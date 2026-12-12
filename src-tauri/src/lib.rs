@@ -14,8 +14,6 @@ mod protocol;
 mod startup;
 mod tray;
 
-use std::net::{IpAddr, SocketAddr};
-
 use engine::{EngineHandle, EngineSnapshot};
 use model::{ClipboardShortcuts, DeviceId, Edge, PeerConfig};
 use serde::Deserialize;
@@ -93,7 +91,6 @@ fn add_peer(
     request: AddPeerRequest,
     state: tauri::State<'_, AppState>,
 ) -> Result<DeviceId, String> {
-    validate_address(&request.address)?;
     let mut peer = PeerConfig::new(request.address.trim(), request.edge);
     peer.name = request.name.trim().to_owned();
     state
@@ -116,7 +113,6 @@ fn update_peer(
         peer.name = name.trim().to_owned();
     }
     if let Some(address) = request.address {
-        validate_address(&address)?;
         peer.address = address.trim().to_owned();
     }
     if let Some(edge) = request.edge {
@@ -148,19 +144,22 @@ fn remove_peer(id: DeviceId, state: tauri::State<'_, AppState>) -> Result<(), St
 
 #[tauri::command]
 fn approve_connection(
-    device_id: DeviceId,
+    request_id: uuid::Uuid,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     state
         .engine
-        .request(|reply| engine::EngineCommand::Approve(device_id, reply))?
+        .request(|reply| engine::EngineCommand::Approve(request_id, reply))?
 }
 
 #[tauri::command]
-fn reject_connection(device_id: DeviceId, state: tauri::State<'_, AppState>) -> Result<(), String> {
+fn reject_connection(
+    request_id: uuid::Uuid,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
     state
         .engine
-        .request(|reply| engine::EngineCommand::Reject(device_id, reply))?
+        .request(|reply| engine::EngineCommand::Reject(request_id, reply))?
 }
 
 #[tauri::command]
@@ -379,15 +378,6 @@ fn shutdown_application(app: &tauri::AppHandle) {
     tray::stop_audio(app);
     if let Some(state) = app.try_state::<AppState>() {
         let _ = state.engine.shutdown_and_wait();
-    }
-}
-
-fn validate_address(address: &str) -> Result<(), String> {
-    let address = address.trim();
-    if address.parse::<IpAddr>().is_ok() || address.parse::<SocketAddr>().is_ok() {
-        Ok(())
-    } else {
-        Err("enter a numeric LAN IP address, optionally followed by :port".to_owned())
     }
 }
 
