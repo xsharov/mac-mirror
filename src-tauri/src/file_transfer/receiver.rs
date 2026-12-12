@@ -352,11 +352,11 @@ async fn prepare_receive_files(
         cancellation.check()?;
         let destination_path = destinations.resolve(&entry.path)?;
         let final_path = destination_path.join_to(destination);
+        ensure_parent_tree(destination, &destination_path).await?;
         if entry.kind == ManifestEntryKind::Directory {
             ensure_directory(&final_path).await?;
             continue;
         }
-        ensure_parent_tree(destination, &destination_path).await?;
         let partial_path = partial_path(&final_path, id, &entry.path)?;
         let expected = entry
             .sha256

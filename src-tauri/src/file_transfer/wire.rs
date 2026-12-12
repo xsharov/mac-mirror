@@ -171,6 +171,7 @@ where
 {
     let bytes = bincode::DefaultOptions::new()
         .with_fixint_encoding()
+        .with_limit(MAX_WIRE_RECORD_SIZE as u64)
         .serialize(record)
         .map_err(|error| TransferError::Serialization(error.to_string()))?;
     if bytes.len() > MAX_WIRE_RECORD_SIZE {

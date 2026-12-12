@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -42,6 +42,11 @@ async fn prepare_transfer_inner(
 ) -> Result<PreparedTransfer, TransferError> {
     if roots.is_empty() {
         return Err(TransferError::InvalidManifest("no source paths".to_owned()));
+    }
+    if roots.len() > MAX_MANIFEST_ENTRIES {
+        return Err(TransferError::InvalidManifest(
+            "too many manifest entries".to_owned(),
+        ));
     }
     let mut used_roots = HashSet::new();
     let mut root_paths = Vec::with_capacity(roots.len());
@@ -92,6 +97,12 @@ async fn prepare_transfer_inner(
         let mut children = Vec::new();
         let mut directory = fs::read_dir(&source).await?;
         while let Some(child) = directory.next_entry().await? {
+            cancellation.check()?;
+            if scanned.len() + stack.len() + children.len() >= MAX_MANIFEST_ENTRIES {
+                return Err(TransferError::InvalidManifest(
+                    "too many manifest entries".to_owned(),
+                ));
+            }
             let child_path = child.path();
             let name = child
                 .file_name()
@@ -189,15 +200,9 @@ pub(super) fn validate_manifest(manifest: &TransferManifest) -> Result<(), Trans
             }
         }
     }
-    for path in &files {
-        let components = path.split('/').collect::<Vec<_>>();
-        let mut prefix = String::new();
-        for component in components.iter().take(components.len().saturating_sub(1)) {
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(component);
-            if files.contains(&prefix) {
+    for path in &paths {
+        for (index, _) in path.match_indices('/') {
+            if files.contains(&path[..index]) {
                 return Err(TransferError::InvalidManifest(
                     "a file is used as a parent directory".to_owned(),
                 ));
@@ -221,45 +226,35 @@ pub(super) fn validate_offered_roots(
             "offered root count is invalid".to_owned(),
         ));
     }
-    let roots = manifest
-        .entries
+    let roots = offered
         .iter()
-        .filter(|entry| !entry.path.as_str().contains('/'))
-        .collect::<Vec<_>>();
+        .map(|item| (item.name.as_str(), item))
+        .collect::<HashMap<_, _>>();
     if roots.len() != offered.len() {
         return Err(TransferError::InvalidManifest(
-            "manifest roots do not match the accepted offer".to_owned(),
+            "duplicate offered roots".to_owned(),
         ));
     }
+    let mut matched = 0;
     for entry in &manifest.entries {
         let mut components = entry.path.as_str().split('/');
         let first = components.next().unwrap_or_default();
-        let item = offered
-            .iter()
-            .find(|item| item.name == first)
-            .ok_or_else(|| {
-                TransferError::InvalidManifest(format!(
-                    "manifest path {} is outside the accepted roots",
-                    entry.path
-                ))
-            })?;
-        if !item.is_directory && components.next().is_some() {
-            return Err(TransferError::InvalidManifest(format!(
-                "manifest path {} descends from an offered file",
+        let item = roots.get(first).ok_or_else(|| {
+            TransferError::InvalidManifest(format!(
+                "manifest path {} is outside the accepted roots",
                 entry.path
-            )));
+            ))
+        })?;
+        if components.next().is_some() {
+            if !item.is_directory {
+                return Err(TransferError::InvalidManifest(format!(
+                    "manifest path {} descends from an offered file",
+                    entry.path
+                )));
+            }
+            continue;
         }
-    }
-    for item in offered {
-        let entry = roots
-            .iter()
-            .find(|entry| entry.path.as_str() == item.name)
-            .ok_or_else(|| {
-                TransferError::InvalidManifest(format!(
-                    "manifest root {} was not offered",
-                    item.name
-                ))
-            })?;
+        matched += 1;
         let kind_matches = matches!(entry.kind, ManifestEntryKind::Directory) == item.is_directory;
         let size_matches = item.is_directory || item.size.is_some_and(|size| size == entry.size);
         if !kind_matches || !size_matches {
@@ -268,6 +263,11 @@ pub(super) fn validate_offered_roots(
                 item.name
             )));
         }
+    }
+    if matched != roots.len() {
+        return Err(TransferError::InvalidManifest(
+            "manifest roots do not match the accepted offer".to_owned(),
+        ));
     }
     Ok(())
 }

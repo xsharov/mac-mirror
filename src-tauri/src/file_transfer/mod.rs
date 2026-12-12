@@ -430,9 +430,12 @@ fn validate_component(component: &str) -> Result<(), ()> {
         .split('.')
         .next()
         .unwrap_or(component)
+        .trim_end_matches(' ')
         .to_ascii_uppercase();
-    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || reserved_numbered_name(&stem, "COM")
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || reserved_numbered_name(&stem, "COM")
         || reserved_numbered_name(&stem, "LPT")
     {
         return Err(());
@@ -441,9 +444,12 @@ fn validate_component(component: &str) -> Result<(), ()> {
 }
 
 fn reserved_numbered_name(value: &str, prefix: &str) -> bool {
-    value
-        .strip_prefix(prefix)
-        .is_some_and(|number| matches!(number, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+    value.strip_prefix(prefix).is_some_and(|number| {
+        matches!(
+            number,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    })
 }
 
 #[cfg(test)]

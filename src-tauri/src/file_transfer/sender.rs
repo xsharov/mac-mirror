@@ -93,6 +93,7 @@ where
         prepared.manifest.total_bytes,
         None,
     );
+    let mut buffer = vec![0_u8; MAX_CHUNK_SIZE];
     for entry in prepared
         .manifest
         .entries
@@ -115,7 +116,6 @@ where
         let mut file = File::open(source).await?;
         file.seek(SeekFrom::Start(offset)).await?;
         let mut position = offset;
-        let mut buffer = vec![0_u8; MAX_CHUNK_SIZE];
         while position < entry.size {
             cancellation.check()?;
             let remaining = usize::try_from((entry.size - position).min(MAX_CHUNK_SIZE as u64))

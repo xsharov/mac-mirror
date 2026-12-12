@@ -90,11 +90,72 @@ fn rejects_path_traversal_and_unsafe_cross_platform_names() {
         "C:/file",
         "folder\\file",
         "CON",
+        "con .txt",
+        "folder/CONIN$",
+        "conout$.txt",
+        "COM¹.bin",
+        "lpt²",
         "file. ",
     ] {
         assert!(NormalizedRelativePath::parse(path).is_err(), "{path}");
     }
     assert!(NormalizedRelativePath::parse("folder/nested/file.bin").is_ok());
+}
+
+#[test]
+fn directory_cannot_descend_from_a_file_even_if_it_appears_first() {
+    let manifest = TransferManifest {
+        version: FILE_TRANSFER_VERSION,
+        transfer_id: TransferId::random(),
+        total_bytes: 0,
+        entries: vec![
+            ManifestEntry {
+                path: NormalizedRelativePath::parse("Data/nested").unwrap(),
+                kind: ManifestEntryKind::Directory,
+                size: 0,
+                sha256: None,
+            },
+            ManifestEntry {
+                path: NormalizedRelativePath::parse("data").unwrap(),
+                kind: ManifestEntryKind::File,
+                size: 0,
+                sha256: Some(Sha256::digest([]).into()),
+            },
+        ],
+    };
+    assert!(matches!(
+        manifest.validate(),
+        Err(TransferError::InvalidManifest(_))
+    ));
+}
+
+#[tokio::test]
+async fn nested_directories_are_created_independently_of_manifest_order() {
+    let source = tempdir().unwrap();
+    let destination = tempdir().unwrap();
+    let root = source.path().join("Folder");
+    std::fs::create_dir_all(root.join("one/two")).unwrap();
+    let binding = TransferBinding::random(52);
+    let mut prepared = prepare_transfer(
+        binding.clone(),
+        &[root],
+        &CancellationToken::default(),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    prepared.manifest.entries.reverse();
+    let offered = [OfferedRoot {
+        name: "Folder".into(),
+        destination_name: None,
+        is_directory: true,
+        size: None,
+    }];
+    let (sent, received) =
+        run_prepared_with_offer(&prepared, binding, destination.path(), &offered).await;
+    sent.unwrap();
+    received.unwrap();
+    assert!(destination.path().join("Folder/one/two").is_dir());
 }
 
 #[tokio::test]
