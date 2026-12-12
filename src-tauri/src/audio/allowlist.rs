@@ -56,12 +56,16 @@ impl PeerAllowlist {
 
     pub fn approve(&self, ip: Ipv4Addr) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.allowed.insert(ip);
-        state.denied_until_restart.remove(&ip);
-        if state.pending == Some(ip) {
-            state.pending = None;
+        if state.pending != Some(ip) {
+            return Err("audio request no longer exists".to_owned());
         }
-        save(&self.path, &state.allowed)
+        let mut allowed = state.allowed.clone();
+        allowed.insert(ip);
+        save(&self.path, &allowed)?;
+        state.allowed = allowed;
+        state.denied_until_restart.remove(&ip);
+        state.pending = None;
+        Ok(())
     }
 
     pub fn deny(&self, ip: Ipv4Addr) {
@@ -74,8 +78,11 @@ impl PeerAllowlist {
 
     pub fn forget(&self, ip: Ipv4Addr) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.allowed.remove(&ip);
-        save(&self.path, &state.allowed)
+        let mut allowed = state.allowed.clone();
+        allowed.remove(&ip);
+        save(&self.path, &allowed)?;
+        state.allowed = allowed;
+        Ok(())
     }
 
     pub fn snapshot(&self) -> (Option<Ipv4Addr>, Vec<Ipv4Addr>) {
@@ -85,10 +92,6 @@ impl PeerAllowlist {
 }
 
 fn save(path: &Path, allowed: &BTreeSet<Ipv4Addr>) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("could not create receiver settings directory: {error}"))?;
-    }
     let mut contents = allowed
         .iter()
         .map(Ipv4Addr::to_string)
@@ -97,6 +100,6 @@ fn save(path: &Path, allowed: &BTreeSet<Ipv4Addr>) -> Result<(), String> {
     if !contents.is_empty() {
         contents.push('\n');
     }
-    fs::write(path, contents)
+    crate::config::write_atomic(path, contents.as_bytes())
         .map_err(|error| format!("could not save allowed sender addresses: {error}"))
 }

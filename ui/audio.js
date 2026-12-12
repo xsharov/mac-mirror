@@ -218,11 +218,11 @@
     const volume = integer(snapshot.volumePercent, 0, 100) ?? 100;
     const port = integer(snapshot.port, 1, 65535);
     const bufferMilliseconds = integer(snapshot.bufferMilliseconds, 20, 500);
-    if (port !== null && document.activeElement !== elements.receiverPort) {
+    if (running && port !== null && document.activeElement !== elements.receiverPort) {
       elements.receiverPort.value = String(port);
       store(storageKeys.receiverPort, port);
     }
-    if (bufferMilliseconds !== null && document.activeElement !== elements.receiverBuffer) {
+    if (running && bufferMilliseconds !== null && document.activeElement !== elements.receiverBuffer) {
       elements.receiverBuffer.value = String(bufferMilliseconds);
       store(storageKeys.receiverBuffer, bufferMilliseconds);
     }
@@ -252,7 +252,7 @@
     elements.statDuplicates.textContent = count(snapshot.duplicatePackets);
     elements.statDropped.textContent = count(snapshot.droppedPackets);
     elements.statResets.textContent = count(snapshot.streamResets);
-    showError(elements.receiverError, snapshot.lastError || state.actionError || state.pollError);
+    showError(elements.receiverError, state.actionError || snapshot.lastError || state.pollError);
   }
 
   function render() {

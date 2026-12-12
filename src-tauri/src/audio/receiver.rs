@@ -1,6 +1,6 @@
 use super::allowlist::PeerAllowlist;
 use super::output::{AudioOutput, OutputVolume};
-use audio_mirror_wire::{MediaCommand, PACKET_BYTES, decode_packet, encode_media_command};
+use audio_mirror_wire::{MediaCommand, decode_packet, encode_media_command};
 use serde::Serialize;
 use std::fs;
 use std::io::ErrorKind;
@@ -45,8 +45,7 @@ struct RuntimeState {
     status: ReceiverStatus,
     port: Option<u16>,
     buffer_milliseconds: Option<u16>,
-    active_peer: Option<Ipv4Addr>,
-    active_endpoint: Option<SocketAddrV4>,
+    active: Option<(SocketAddrV4, Instant)>,
     received_packets: u64,
     invalid_packets: u64,
     ignored_packets: u64,
@@ -100,24 +99,12 @@ impl ReceiverService {
         if !(20..=500).contains(&buffer_milliseconds) {
             return Err("buffer must be between 20 and 500 milliseconds".to_owned());
         }
-        save_settings(
-            &self.settings_path,
-            port,
-            buffer_milliseconds,
-            self.volume.percent(),
-        )?;
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        inner.last_port = port;
-        inner.last_buffer_milliseconds = buffer_milliseconds;
         if inner.has_running_worker() {
             return Err("receiver is already running".to_owned());
         }
-        if let Some(mut previous) = inner.worker.take() {
-            previous.stop.store(true, Ordering::Release);
-            if let Some(thread) = previous.thread.take() {
-                let _ = thread.join();
-            }
-            let _ = previous.audio.stop();
+        if let Some(previous) = inner.worker.take() {
+            let _ = previous.shutdown();
         }
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))
             .map_err(|error| format!("could not bind UDP port {port}: {error}"))?;
@@ -139,8 +126,7 @@ impl ReceiverService {
                 status: ReceiverStatus::Listening,
                 port: Some(port),
                 buffer_milliseconds: Some(buffer_milliseconds),
-                active_peer: None,
-                active_endpoint: None,
+                active: None,
                 received_packets: 0,
                 invalid_packets: 0,
                 ignored_packets: 0,
@@ -155,13 +141,30 @@ impl ReceiverService {
         let thread = thread::Builder::new()
             .name("audio-mirror-udp-receiver".to_owned())
             .spawn(move || receive_loop(socket, worker_audio, worker_stop, runtime, allowlist))
-            .map_err(|error| format!("could not start UDP receiver: {error}"))?;
-        inner.worker = Some(ReceiverWorker {
+            .map_err(|error| {
+                let message = format!("could not start UDP receiver: {error}");
+                self.set_start_error(message.clone());
+                message
+            })?;
+        let worker = ReceiverWorker {
             stop,
             thread: Some(thread),
             audio,
             control_socket,
-        });
+        };
+        if let Err(error) = save_settings(
+            &self.settings_path,
+            port,
+            buffer_milliseconds,
+            self.volume.percent(),
+        ) {
+            let _ = worker.shutdown();
+            self.set_start_error(error.clone());
+            return Err(error);
+        }
+        inner.last_port = port;
+        inner.last_buffer_milliseconds = buffer_milliseconds;
+        inner.worker = Some(worker);
         Ok(())
     }
 
@@ -178,6 +181,7 @@ impl ReceiverService {
             .runtime
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *runtime = RuntimeState::stopped();
         runtime.status = ReceiverStatus::Error;
         runtime.last_error = Some(error);
     }
@@ -186,14 +190,11 @@ impl ReceiverService {
         if volume_percent > 100 {
             return Err("volume must be between 0 and 100 percent".to_owned());
         }
-        let (port, buffer_milliseconds) = {
-            let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-            (inner.last_port, inner.last_buffer_milliseconds)
-        };
+        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         save_settings(
             &self.settings_path,
-            port,
-            buffer_milliseconds,
+            inner.last_port,
+            inner.last_buffer_milliseconds,
             volume_percent,
         )?;
         self.volume.set_percent(volume_percent);
@@ -205,18 +206,14 @@ impl ReceiverService {
         let worker = inner
             .worker
             .as_ref()
-            .filter(|worker| {
-                worker
-                    .thread
-                    .as_ref()
-                    .is_some_and(|thread| !thread.is_finished())
-            })
+            .filter(|worker| worker.running())
             .ok_or_else(|| "receiver is not running".to_owned())?;
-        let endpoint = self
+        let mut runtime = self
             .runtime
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .active_endpoint
+            .unwrap_or_else(|error| error.into_inner());
+        let endpoint = runtime
+            .current_endpoint(Instant::now())
             .ok_or_else(|| "no active sender is connected".to_owned())?;
         let packet = encode_media_command(command);
         let written = worker
@@ -253,31 +250,15 @@ impl ReceiverService {
     }
 
     pub fn stop(&self) -> Result<(), String> {
-        let worker = {
-            let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-            inner.worker.take()
-        };
-        if let Some(mut worker) = worker {
-            worker.stop.store(true, Ordering::Release);
-            if worker
-                .thread
-                .take()
-                .is_some_and(|thread| thread.join().is_err())
-            {
-                return Err("UDP receiver thread stopped unexpectedly".to_owned());
-            }
-            worker.audio.stop().map_err(|error| error.to_string())?;
-        }
+        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let result = inner.worker.take().map_or(Ok(()), ReceiverWorker::shutdown);
         let mut runtime = self
             .runtime
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        runtime.status = ReceiverStatus::Stopped;
-        runtime.port = None;
-        runtime.buffer_milliseconds = None;
-        runtime.active_peer = None;
-        runtime.active_endpoint = None;
-        Ok(())
+        *runtime = RuntimeState::stopped();
+        self.allowlist.begin_session();
+        result
     }
 
     pub fn approve(&self, value: &str) -> Result<(), String> {
@@ -290,7 +271,19 @@ impl ReceiverService {
     }
 
     pub fn forget(&self, value: &str) -> Result<(), String> {
-        self.allowlist.forget(parse_ip(value)?)
+        let ip = parse_ip(value)?;
+        let mut runtime = self
+            .runtime
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.allowlist.forget(ip)?;
+        if runtime
+            .active
+            .is_some_and(|(endpoint, _)| *endpoint.ip() == ip)
+        {
+            runtime.clear_sender();
+        }
+        Ok(())
     }
 
     pub fn snapshot(&self) -> ReceiverSnapshot {
@@ -302,12 +295,15 @@ impl ReceiverService {
             .as_ref()
             .map(|worker| worker.audio.snapshot())
             .unwrap_or_default();
-        let runtime = self
+        let mut runtime = self
             .runtime
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let (pending, allowed) = self.allowlist.snapshot();
         let audio_stopped = runtime.status != ReceiverStatus::Stopped && !audio.running;
+        let endpoint = runtime
+            .current_endpoint(Instant::now())
+            .filter(|_| !audio_stopped);
         ReceiverSnapshot {
             status: if audio_stopped {
                 ReceiverStatus::Error
@@ -317,7 +313,7 @@ impl ReceiverService {
             port: runtime.port,
             buffer_milliseconds: runtime.buffer_milliseconds,
             pending_peer: pending.map(|ip| ip.to_string()),
-            active_peer: runtime.active_peer.map(|ip| ip.to_string()),
+            active_peer: endpoint.map(|source| source.ip().to_string()),
             allowed_peers: allowed.into_iter().map(|ip| ip.to_string()).collect(),
             received_packets: runtime.received_packets,
             invalid_packets: runtime.invalid_packets,
@@ -330,7 +326,7 @@ impl ReceiverService {
             buffered_milliseconds: audio.buffered_packets.saturating_mul(5),
             stream_resets: audio.stream_resets,
             volume_percent: self.volume.percent(),
-            media_controls_available: runtime.active_endpoint.is_some(),
+            media_controls_available: endpoint.is_some(),
             last_error: runtime.last_error.clone().or_else(|| {
                 audio_stopped.then(|| "Windows audio output stopped unexpectedly".to_owned())
             }),
@@ -340,12 +336,29 @@ impl ReceiverService {
 
 impl ServiceState {
     fn has_running_worker(&self) -> bool {
-        self.worker.as_ref().is_some_and(|worker| {
-            worker
-                .thread
-                .as_ref()
-                .is_some_and(|thread| !thread.is_finished())
-        })
+        self.worker.as_ref().is_some_and(ReceiverWorker::running)
+    }
+}
+
+impl ReceiverWorker {
+    fn running(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+            && self.audio.snapshot().running
+    }
+
+    fn shutdown(mut self) -> Result<(), String> {
+        self.stop.store(true, Ordering::Release);
+        let failed = self
+            .thread
+            .take()
+            .is_some_and(|thread| thread.join().is_err());
+        self.audio.stop().map_err(|error| error.to_string())?;
+        if failed {
+            return Err("UDP receiver thread stopped unexpectedly".to_owned());
+        }
+        Ok(())
     }
 }
 
@@ -356,13 +369,30 @@ impl Drop for ReceiverService {
 }
 
 impl RuntimeState {
+    fn clear_sender(&mut self) {
+        self.active = None;
+        if self.status == ReceiverStatus::Receiving {
+            self.status = ReceiverStatus::Listening;
+        }
+    }
+
+    fn current_endpoint(&mut self, now: Instant) -> Option<SocketAddrV4> {
+        let (endpoint, last_seen) = self.active?;
+        if self.status != ReceiverStatus::Receiving
+            || now.saturating_duration_since(last_seen) >= Duration::from_secs(1)
+        {
+            self.clear_sender();
+            return None;
+        }
+        Some(endpoint)
+    }
+
     fn stopped() -> Self {
         Self {
             status: ReceiverStatus::Stopped,
             port: None,
             buffer_milliseconds: None,
-            active_peer: None,
-            active_endpoint: None,
+            active: None,
             received_packets: 0,
             invalid_packets: 0,
             ignored_packets: 0,
@@ -378,8 +408,7 @@ fn receive_loop(
     runtime: Arc<Mutex<RuntimeState>>,
     allowlist: Arc<PeerAllowlist>,
 ) {
-    let mut buffer = [0_u8; PACKET_BYTES + 1];
-    let mut active: Option<(SocketAddrV4, Instant)> = None;
+    let mut buffer = vec![0_u8; u16::MAX as usize];
     while !stop.load(Ordering::Acquire) {
         match socket.recv_from(&mut buffer) {
             Ok((length, source)) => {
@@ -392,31 +421,21 @@ fn receive_loop(
                 let SocketAddr::V4(endpoint) = source else {
                     continue;
                 };
-                let ip = *endpoint.ip();
-                if !allowlist.accepts_or_requests(ip) {
-                    with_runtime(&runtime, |state| {
-                        state.ignored_packets = state.ignored_packets.saturating_add(1)
-                    });
-                    continue;
-                }
+                let mut state = runtime.lock().unwrap_or_else(|error| error.into_inner());
                 let now = Instant::now();
-                if active.is_some_and(|(current, seen)| {
-                    current != endpoint && now.duration_since(seen) < Duration::from_secs(1)
-                }) {
-                    with_runtime(&runtime, |state| {
-                        state.ignored_packets = state.ignored_packets.saturating_add(1)
-                    });
+                if !allowlist.accepts_or_requests(*endpoint.ip())
+                    || state
+                        .current_endpoint(now)
+                        .is_some_and(|current| current != endpoint)
+                {
+                    state.ignored_packets = state.ignored_packets.saturating_add(1);
                     continue;
                 }
-                active = Some((endpoint, now));
                 let _ = audio.push(packet.header.ssrc, packet.header.sequence, packet.frames);
-                with_runtime(&runtime, |state| {
-                    state.status = ReceiverStatus::Receiving;
-                    state.active_peer = Some(ip);
-                    state.active_endpoint = Some(endpoint);
-                    state.received_packets = state.received_packets.saturating_add(1);
-                    state.last_error = None;
-                });
+                state.status = ReceiverStatus::Receiving;
+                state.active = Some((endpoint, now));
+                state.received_packets = state.received_packets.saturating_add(1);
+                state.last_error = None;
             }
             Err(error)
                 if matches!(
@@ -427,13 +446,9 @@ fn receive_loop(
                         | ErrorKind::ConnectionReset
                 ) =>
             {
-                if active.is_some_and(|(_, seen)| seen.elapsed() >= Duration::from_secs(1)) {
-                    active = None;
-                    with_runtime(&runtime, |state| {
-                        state.status = ReceiverStatus::Listening;
-                        state.active_peer = None;
-                    });
-                }
+                with_runtime(&runtime, |state| {
+                    state.current_endpoint(Instant::now());
+                });
             }
             Err(error) => {
                 with_runtime(&runtime, |state| {
@@ -486,13 +501,71 @@ fn save_settings(
     buffer_milliseconds: u16,
     volume_percent: u32,
 ) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("could not create receiver settings directory: {error}"))?;
-    }
-    fs::write(
+    crate::config::write_atomic(
         path,
-        format!("{port}\n{buffer_milliseconds}\n{volume_percent}\n"),
+        format!("{port}\n{buffer_milliseconds}\n{volume_percent}\n").as_bytes(),
     )
     .map_err(|error| format!("could not save receiver settings: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_expires_both_the_sender_and_media_controls() {
+        let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 49151);
+        let mut runtime = RuntimeState::stopped();
+        let now = Instant::now();
+        runtime.status = ReceiverStatus::Receiving;
+        runtime.active = Some((endpoint, now));
+        assert_eq!(runtime.current_endpoint(now), Some(endpoint));
+        assert_eq!(runtime.current_endpoint(now + Duration::from_secs(1)), None);
+        assert_eq!(runtime.active, None);
+        assert_eq!(runtime.status, ReceiverStatus::Listening);
+    }
+
+    #[test]
+    fn forgetting_a_sender_revokes_the_media_endpoint_immediately() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("peers");
+        let service = ReceiverService::new(path.clone(), directory.path().join("settings"));
+        let ip = Ipv4Addr::LOCALHOST;
+        assert!(!service.allowlist.accepts_or_requests(ip));
+        service.approve("127.0.0.1").unwrap();
+        with_runtime(&service.runtime, |runtime| {
+            runtime.status = ReceiverStatus::Receiving;
+            runtime.active = Some((SocketAddrV4::new(ip, 49151), Instant::now()));
+        });
+        service.forget("127.0.0.1").unwrap();
+        assert!(service.runtime.lock().unwrap().active.is_none());
+        assert!(PeerAllowlist::load(path).snapshot().1.is_empty());
+    }
+
+    #[test]
+    fn failed_audio_approval_does_not_grant_access_in_memory() {
+        let directory = tempfile::tempdir().unwrap();
+        let list = PeerAllowlist::load(directory.path().to_owned());
+        let ip = Ipv4Addr::LOCALHOST;
+        assert!(!list.accepts_or_requests(ip));
+        assert!(list.approve(ip).is_err());
+        assert!(!list.accepts_or_requests(ip));
+        assert_eq!(list.snapshot(), (Some(ip), vec![]));
+    }
+
+    #[test]
+    fn busy_port_does_not_replace_the_last_working_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings");
+        save_settings(&path, 49151, 120, 45).unwrap();
+        let service = ReceiverService::new(directory.path().join("peers"), path.clone());
+        let occupied = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let error = service
+            .start(occupied.local_addr().unwrap().port(), 200)
+            .unwrap_err();
+        assert!(error.contains("bind UDP port"));
+        assert_eq!(load_settings(&path), (49151, 120, 45));
+        service.set_volume(67).unwrap();
+        assert_eq!(load_settings(&path), (49151, 120, 67));
+    }
 }

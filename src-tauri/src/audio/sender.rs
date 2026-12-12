@@ -84,7 +84,9 @@ impl SenderService {
             self.remember_target(destination);
             self.start_destination(destination)
         });
-        if let Err(error) = &result {
+        if let Err(error) = &result
+            && !self.is_running()
+        {
             fail(&self.runtime, error.clone());
         }
         result
@@ -103,7 +105,9 @@ impl SenderService {
             .cloned()
             .ok_or_else(|| "enter a Windows IPv4 address and UDP port before starting".to_owned());
         let result = destination.and_then(|destination| self.start_destination(destination));
-        if let Err(error) = &result {
+        if let Err(error) = &result
+            && !self.is_running()
+        {
             fail(&self.runtime, error.clone());
         }
         result.map(|_| true)
@@ -191,14 +195,11 @@ impl SenderService {
     }
 
     pub fn stop(&self) -> Result<(), String> {
-        let worker = self
+        let mut slot = self
             .worker
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
-        if let Some(worker) = worker {
-            stop_worker(worker)?;
-        }
+            .unwrap_or_else(|error| error.into_inner());
+        let result = slot.take().map_or(Ok(()), stop_worker);
         let mut state = self
             .runtime
             .lock()
@@ -206,7 +207,7 @@ impl SenderService {
         state.status = SenderStatus::Stopped;
         state.destination = None;
         state.last_error = None;
-        Ok(())
+        result
     }
 
     pub fn snapshot(&self) -> SenderSnapshot {
@@ -313,10 +314,10 @@ fn send_loop(
         header.timestamp = header.timestamp.wrapping_add(240);
     }
     let was_stopping = stop.swap(true, Ordering::AcqRel);
-    if let Err(error) = capture.stop() {
-        if !was_stopping {
-            fail(&runtime, error.to_string());
-        }
+    if let Err(error) = capture.stop()
+        && !was_stopping
+    {
+        fail(&runtime, error.to_string());
     }
 }
 
