@@ -217,8 +217,14 @@ impl MacPointer {
 }
 
 pub(super) fn display_bounds() -> Vec<Bounds> {
-    let mut bounds = CGDisplay::active_displays()
-        .unwrap_or_default()
+    let mut displays = CGDisplay::active_displays().unwrap_or_default();
+    if displays.is_empty() {
+        let main = CGDisplay::main();
+        if main.is_online() && main.is_asleep() {
+            displays.push(main.id);
+        }
+    }
+    let mut bounds = displays
         .into_iter()
         .map(|id| {
             let bounds = CGDisplay::new(id).bounds();
