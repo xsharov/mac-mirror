@@ -11,7 +11,13 @@ if (!match) {
     throw new Error(`Expected a major.minor.patch version, got ${currentVersion}`);
 }
 
-const nextVersion = `${match[1]}.${match[2]}.${BigInt(match[3]) + 1n}`;
+const nextVersion = process.argv[2] ?? `${match[1]}.${match[2]}.${BigInt(match[3]) + 1n}`;
+const components = nextVersion.split(".");
+const difference = components.findIndex((part, index) => part !== match[index + 1]);
+if (components.length !== 3 || components.some(part => !/^(0|[1-9]\d*)$/.test(part))
+  || difference < 0 || BigInt(components[difference]) <= BigInt(match[difference + 1])) {
+    throw new Error(`Build version must increase from ${currentVersion} to a valid version`);
+}
 const updates = new Map();
 
 function updateJson(path, source, versionPaths) {

@@ -1,0 +1,140 @@
+name: Release Mac Mirror
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-mirror-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    if: github.repository == 'xsharov/mac-mirror' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      win_test: ${{ steps.versions.outputs.win_test }}
+      mac_test: ${{ steps.versions.outputs.mac_test }}
+      win: ${{ steps.versions.outputs.win }}
+      mac: ${{ steps.versions.outputs.mac }}
+    steps:
+      - id: versions
+        run: |
+          minor=$((GITHUB_RUN_NUMBER + 1))
+          patch=$(((GITHUB_RUN_ATTEMPT - 1) * 4))
+          for name in win_test mac_test win mac; do
+            patch=$((patch + 1))
+            echo "$name=0.$minor.$patch" >> "$GITHUB_OUTPUT"
+          done
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            name: windows
+            bundle: nsis
+            host: x86_64-pc-windows-msvc
+          - runner: macos-15
+            name: macos
+            bundle: app
+            host: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.2'
+      MAC_VERSION: ${{ needs.version.outputs.mac }}
+      WINDOWS_VERSION: ${{ needs.version.outputs.win }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare tools
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc -vV | grep -F 'host: ${{ matrix.host }}'
+          npm ci --no-audit --no-fund
+      - name: Test
+        run: |
+          node scripts/bump-version.mjs "${{ matrix.name == 'windows' && needs.version.outputs.win_test || needs.version.outputs.mac_test }}"
+          cargo test --workspace --locked --quiet
+          node --test scripts/ui.test.mjs
+      - name: Package
+        run: |
+          node scripts/bump-version.mjs "${{ matrix.name == 'windows' && needs.version.outputs.win || needs.version.outputs.mac }}"
+          npm run build -- --ci --bundles ${{ matrix.bundle }} -- --locked
+      - name: Collect current-user NSIS installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -LiteralPath 'target/release/bundle/nsis' -Filter '*-setup.exe')
+          if ($files.Count -ne 1 -or $files[0].VersionInfo.ProductVersion -ne $env:WINDOWS_VERSION) { throw 'Incorrect NSIS bundle' }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item -LiteralPath $files[0].FullName -Destination dist/Mac-Mirror-windows-x64-setup.exe
+      - name: Sign and package Mac application
+        if: runner.os == 'macOS'
+        env:
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
+        run: bash scripts/sign-macos.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      MAC_VERSION: ${{ needs.version.outputs.mac }}
+      WINDOWS_VERSION: ${{ needs.version.outputs.win }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Sign both updates and verify the release feeds
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: node scripts/release.mjs sign dist "$WINDOWS_VERSION" "$MAC_VERSION"
+      - name: Publish the complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release.mjs verify dist "$WINDOWS_VERSION" "$MAC_VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$GITHUB_SHA"
+          tag="v$MAC_VERSION"
+          gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "Mac Mirror · Windows $WINDOWS_VERSION · macOS $MAC_VERSION" \
+            --generate-notes --notes "Windows x64 uses the setup.exe installer. On Apple Silicon, unzip the macOS package and move Mac Mirror to Applications. Use Settings for future updates. The Mac app is self-signed and not notarized. The Windows installer has no Authenticode certificate. Use Mac Mirror only on a trusted LAN."
+          gh release edit "$tag" --draft=false --latest
