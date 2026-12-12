@@ -66,6 +66,7 @@ pub struct EngineSnapshot {
     pub active_peer: Option<DeviceId>,
     pub controlled_by: Option<DeviceId>,
     pub transfers: Vec<FileTransferSnapshot>,
+    pub recovery_notice: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -87,6 +88,7 @@ impl EngineSnapshot {
             active_peer: None,
             controlled_by: None,
             transfers: Vec::new(),
+            recovery_notice: None,
             last_error: None,
         }
     }

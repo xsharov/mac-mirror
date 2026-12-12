@@ -23,6 +23,7 @@
     mobileAddButton: byId("mobileAddButton"),
     addPeerForm: byId("addPeerForm"),
     settingsForm: byId("settingsForm"),
+    recoveryNotice: byId("recoveryNotice"),
     deviceNameInput: byId("deviceNameInput"),
     listenPortInput: byId("listenPortInput"),
     clipboardInput: byId("clipboardInput"),
@@ -171,6 +172,7 @@
       emulationReady: value(snapshot, "emulationReady", "emulation_ready") !== false,
       activePeer: text(value(snapshot, "activePeer", "active_peer")),
       controlledBy: text(value(snapshot, "controlledBy", "controlled_by")),
+      recoveryNotice: text(snapshot.recoveryNotice),
       lastError: text(value(snapshot, "lastError", "last_error"))
     };
   }
@@ -348,6 +350,11 @@
   }
 
   function renderSnapshot(snapshot) {
+    if (snapshot.recoveryNotice !== elements.recoveryNotice.textContent) {
+      elements.recoveryNotice.hidden = !snapshot.recoveryNotice;
+      elements.recoveryNotice.textContent = snapshot.recoveryNotice;
+      if (snapshot.recoveryNotice) window.MacMirrorShell.selectView("settings");
+    }
     renderOverview(snapshot);
     renderApprovals(snapshot.approvals);
     renderPeers(snapshot.peers, snapshot);

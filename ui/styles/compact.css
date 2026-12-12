@@ -1860,8 +1860,11 @@ select:focus {
   color: var(--success);
 }
 
-.permission-card.is-hidden {
-  display: none;
+.recovery-notice {
+  color: var(--warning);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: 12px;
 }
 
 .empty-state {

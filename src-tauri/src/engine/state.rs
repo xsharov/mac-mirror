@@ -141,6 +141,7 @@ impl Engine {
             .map(|peer| (peer.config.id, peer))
             .collect::<HashMap<_, _>>();
         self.snapshot.settings = self.settings.clone();
+        self.snapshot.recovery_notice = self.store.recovery_notice();
         self.snapshot.peers = self
             .settings
             .peers
@@ -180,7 +181,7 @@ impl Engine {
             .collect();
     }
 
-    fn persist(&self, settings: &AppSettings) -> Result<(), String> {
+    fn persist(&mut self, settings: &AppSettings) -> Result<(), String> {
         self.store.save(settings).map_err(|error| error.to_string())
     }
 

@@ -312,9 +312,10 @@ pub fn run() {
             if let Ok(directory) = app.path().app_log_dir() {
                 diagnostics::initialize(directory);
             }
-            let store = config::ConfigStore::at_default_location().expect("configuration path");
-            let settings = store.load_or_create().expect("configuration");
-            let engine = EngineHandle::start(store, settings).expect("input engine");
+            let mut store = config::ConfigStore::at_default_location()?;
+            let settings = store.load_or_create()?;
+            let recovering = store.recovery_notice().is_some();
+            let engine = EngineHandle::start(store, settings)?;
             app.manage(AppState { engine });
             let bridge_result = app.state::<AppState>().engine.request(|reply| {
                 engine::EngineCommand::AttachFileBridge(app.handle().clone(), reply)
@@ -352,7 +353,7 @@ pub fn run() {
             }
             tray::install(app)?;
             if let Some(window) = app.get_webview_window("main") {
-                if std::env::args().any(|argument| argument == "--minimized") {
+                if !recovering && std::env::args().any(|argument| argument == "--minimized") {
                     let _ = window.hide();
                 } else {
                     let _ = window.show();

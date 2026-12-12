@@ -19,6 +19,7 @@ function fixture(role) {
   const issues = [];
   const calls = [];
   const snapshot = {
+    recoveryNotice: role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
     localAddresses: ["192.0.2.15"],
     pendingApprovals: Array.from({ length: 16 }, (_, index) => ({
@@ -71,6 +72,12 @@ function fixture(role) {
       check(element.scrollWidth <= element.clientWidth + 1, "Horizontal overflow in " + selector);
     }
     try {
+      if (snapshot.recoveryNotice) {
+        check(!find("#settingsView").hidden, "Recovery did not open settings");
+        check(find("#recoveryNotice").textContent === snapshot.recoveryNotice, "Missing recovery details");
+        reachable("#recoveryNotice");
+        find("#devicesTab").click();
+      }
       check(find("#approvalCount").textContent === "16", "Missing pending approvals");
       check(!find("#approvalList remote"), "Device names must be plain text");
       fits("#approvalList");
