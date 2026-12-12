@@ -73,7 +73,7 @@ impl Engine {
 
     fn schedule_connect(&mut self, peer: PeerConfig, delay: Duration) {
         let id = peer.id;
-        if !peer.enabled || self.connecting.contains_key(&id) {
+        if !peer.enabled || self.connecting.contains_key(&id) || self.network_error.is_some() {
             return;
         }
         let address = match normalize_address(&peer.address, self.settings.listen_port) {

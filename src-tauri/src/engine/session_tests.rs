@@ -339,3 +339,31 @@ fn shutdown_timeout_does_not_join_a_stalled_thread() {
     release.send(()).unwrap();
     handle.shutdown_and_wait().unwrap();
 }
+
+#[tokio::test]
+async fn busy_tcp_port_releases_udp_and_a_later_retry_starts_both_listeners_once() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(directory.path(), vec![]);
+            let occupied = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
+            let address = occupied.local_addr().unwrap();
+            engine.settings.listen_port = address.port();
+            engine.start_network().await;
+            assert!(engine.network_error.is_some());
+            assert!(engine.udp_sender.is_none());
+            assert!(engine.network_tasks.is_empty());
+            let free = UdpSocket::bind(address).await.unwrap();
+            drop(free);
+            drop(occupied);
+            engine.start_network().await;
+            engine.start_network().await;
+            assert!(engine.network_error.is_none());
+            assert!(engine.udp_sender.is_some());
+            assert_eq!(engine.network_tasks.len(), 3);
+            for task in engine.network_tasks {
+                task.abort();
+            }
+        })
+        .await;
+}

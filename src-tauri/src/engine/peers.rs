@@ -375,8 +375,16 @@ impl Engine {
         }
         let payload = if let Some(clipboard) = &self.clipboard {
             let mut latest = None;
-            while let Ok(Some(payload)) = clipboard.try_recv() {
-                latest = Some(payload);
+            loop {
+                match clipboard.try_recv() {
+                    Ok(Some(payload)) => latest = Some(payload),
+                    Ok(None) => break,
+                    Err(error) => {
+                        self.clipboard_error = Some(error.to_string());
+                        self.clipboard.take();
+                        break;
+                    }
+                }
             }
             latest
         } else {
@@ -398,6 +406,12 @@ impl Engine {
         let payload = event.payload;
         self.note_local_clipboard_change();
         self.supersede_outgoing_file_clipboards();
+        if !payload.fits_frame() {
+            self.clipboard_error =
+                Some("clipboard item exceeds the 64 MiB message limit".to_owned());
+            return;
+        }
+        self.clipboard_error = None;
         let ids = self.connections.keys().copied().collect::<Vec<_>>();
         for id in ids {
             if let Some(connection) = self.connections.get(&id) {

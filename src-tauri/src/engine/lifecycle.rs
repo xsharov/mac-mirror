@@ -12,6 +12,9 @@ impl Engine {
             settings,
             command_rx,
             snapshot,
+            network_error: None,
+            platform_error: None,
+            clipboard_error: None,
             capture: None,
             emulation: None,
             clipboard: None,
@@ -49,7 +52,6 @@ impl Engine {
         diagnostics::observe_queue(Gauge::Network, move || {
             watched_queue.max_capacity() - watched_queue.capacity()
         });
-        engine.clipboard = ClipboardService::start(engine.settings.clipboard_enabled).ok();
         engine.initialize_platform().await;
         engine.start_network().await;
         diagnostics::event(
@@ -64,6 +66,15 @@ impl Engine {
     }
 
     async fn initialize_platform(&mut self) {
+        if self.settings.clipboard_enabled && self.clipboard.is_none() {
+            match ClipboardService::start(true) {
+                Ok(clipboard) => {
+                    self.clipboard = Some(clipboard);
+                    self.clipboard_error = None;
+                }
+                Err(error) => self.clipboard_error = Some(error.to_string()),
+            }
+        }
         let mut capture_started = false;
         if self.capture.is_none() {
             let capture_backend = platform_capture_backend();
@@ -73,7 +84,9 @@ impl Engine {
                     self.snapshot.capture_ready = true;
                     capture_started = true;
                 }
-                Err(error) => self.set_error(format!("input capture unavailable: {error}")),
+                Err(error) => {
+                    self.platform_error = Some(format!("input capture unavailable: {error}"))
+                }
             }
         }
         if self.emulation.is_none() {
@@ -86,49 +99,53 @@ impl Engine {
                             self.snapshot.emulation_ready = true;
                         }
                         Err(error) => {
-                            self.set_error(format!("mouse emulation unavailable: {error}"))
+                            self.platform_error =
+                                Some(format!("mouse emulation unavailable: {error}"))
                         }
                     }
                 }
-                Err(error) => self.set_error(format!("input emulation unavailable: {error}")),
+                Err(error) => {
+                    self.platform_error = Some(format!("input emulation unavailable: {error}"))
+                }
             }
         }
+        if self.capture.is_some() && self.emulation.is_some() {
+            self.platform_error = None;
+        }
         if capture_started {
-            if self.snapshot.last_error.as_deref()
-                == Some("input capture stopped; retrying the capture service")
-            {
-                self.snapshot.last_error = None;
-            }
             diagnostics::event("capture.ready", serde_json::json!({}));
             self.rebuild_capture_barriers().await;
         }
     }
 
     async fn start_network(&mut self) {
+        if self.udp_sender.is_some() {
+            return;
+        }
         let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), self.settings.listen_port);
-        match UdpSocket::bind(bind).await {
-            Ok(socket) => {
-                let socket = std::sync::Arc::new(socket);
-                self.network_tasks
-                    .push(spawn_udp_receiver(socket.clone(), self.event_tx.clone()));
-                let (sender, task) = spawn_udp_sender(socket);
-                self.udp_sender = Some(sender);
-                self.network_tasks.push(task);
-            }
+        let socket = match UdpSocket::bind(bind).await {
+            Ok(socket) => Arc::new(socket),
             Err(error) => {
-                self.set_error(format!("cannot listen for input on {bind}: {error}"));
+                self.network_error = Some(format!("cannot listen for input on {bind}: {error}"));
                 return;
             }
-        }
-        match TcpListener::bind(bind).await {
-            Ok(listener) => self
-                .network_tasks
-                .push(spawn_tcp_listener(listener, self.event_tx.clone())),
+        };
+        let listener = match TcpListener::bind(bind).await {
+            Ok(listener) => listener,
             Err(error) => {
-                self.set_error(format!("cannot listen for connections on {bind}: {error}"));
+                self.network_error =
+                    Some(format!("cannot listen for connections on {bind}: {error}"));
                 return;
             }
-        }
+        };
+        self.network_error = None;
+        self.network_tasks
+            .push(spawn_tcp_listener(listener, self.event_tx.clone()));
+        self.network_tasks
+            .push(spawn_udp_receiver(socket.clone(), self.event_tx.clone()));
+        let (sender, task) = spawn_udp_sender(socket);
+        self.udp_sender = Some(sender);
+        self.network_tasks.push(task);
         for peer in self
             .settings
             .peers
@@ -174,7 +191,7 @@ impl Engine {
                             self.snapshot.capture_ready = false;
                             diagnostics::gauge(Gauge::Capture, 0);
                             self.release_input().await;
-                            self.set_error("input capture stopped; retrying the capture service".to_owned());
+                            self.platform_error = Some("input capture stopped; retrying the capture service".to_owned());
                         }
                     }
                 }
@@ -186,7 +203,11 @@ impl Engine {
                     if self.shutting_down { break; }
                 }
                 _ = heartbeat.tick() => { let _span = Span::new(Timing::Heartbeat); self.heartbeat().await; }
-                _ = platform_retry.tick() => { let _span = Span::new(Timing::Platform); self.initialize_platform().await; }
+                _ = platform_retry.tick() => {
+                    let _span = Span::new(Timing::Platform);
+                    self.initialize_platform().await;
+                    self.start_network().await;
+                }
             }
         }
         runtime_probe.abort();
@@ -219,7 +240,14 @@ impl Engine {
             match command {
                 EngineCommand::GetSnapshot(reply) => {
                     self.refresh_snapshot();
-                    let _ = reply.send(self.snapshot.clone());
+                    let mut snapshot = self.snapshot.clone();
+                    snapshot.last_error = self
+                        .network_error
+                        .clone()
+                        .or_else(|| self.platform_error.clone())
+                        .or_else(|| self.clipboard_error.clone())
+                        .or(snapshot.last_error);
+                    let _ = reply.send(snapshot);
                 }
                 EngineCommand::AddPeer(peer, reply) => {
                     let result = self.add_peer(peer).await;

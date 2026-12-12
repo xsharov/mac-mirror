@@ -364,6 +364,7 @@
       state.lastPollError = snapshot.lastError;
       toast(snapshot.lastError, true);
     }
+    if (!snapshot.lastError) state.lastPollError = "";
   }
 
   async function pollSnapshot() {
