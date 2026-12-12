@@ -153,11 +153,49 @@ pub enum ClipboardPayload {
     },
 }
 
+impl ClipboardPayload {
+    pub fn fits_frame(&self) -> bool {
+        self.encoded_frame_size()
+            .is_some_and(|size| size <= MAX_FRAME_SIZE)
+    }
+
+    fn encoded_frame_size(&self) -> Option<usize> {
+        let (len, empty) = match self {
+            Self::Text(text) => (text.len(), Self::Text(String::new())),
+            Self::Image { rgba, .. } => (
+                rgba.len(),
+                Self::Image {
+                    width: 0,
+                    height: 0,
+                    rgba: Vec::new(),
+                },
+            ),
+        };
+        let envelope = WireMessage::Clipboard {
+            session_id: 0,
+            sequence: 0,
+            payload: empty,
+        };
+        let header = bincode::serialized_size(&envelope).ok()?;
+        len.checked_add(usize::try_from(header).ok()?)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputEvent {
     Pointer(PointerEvent),
     Keyboard(KeyboardEvent),
+}
+
+impl InputEvent {
+    pub fn is_finite(self) -> bool {
+        match self {
+            Self::Pointer(PointerEvent::Motion { dx, dy, .. }) => dx.is_finite() && dy.is_finite(),
+            Self::Pointer(PointerEvent::Axis { value, .. }) => value.is_finite(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -245,6 +283,9 @@ impl InputDatagram {
         }
         if self.version != PROTOCOL_VERSION {
             return Err(ProtocolError::UnsupportedVersion(self.version));
+        }
+        if !self.event.is_finite() {
+            return Err(ProtocolError::InvalidPointerValue);
         }
         Ok(())
     }
@@ -368,6 +409,8 @@ pub enum ProtocolError {
     InvalidDatagramLength { actual: usize, expected: usize },
     #[error("unknown input event tag: {0}")]
     UnknownInputEventTag(u8),
+    #[error("pointer values must be finite")]
+    InvalidPointerValue,
     #[error("invalid datagram magic: {0:?}")]
     InvalidMagic([u8; 4]),
     #[error("unsupported protocol version: {0}")]
@@ -386,7 +429,12 @@ pub fn decode_wire_payload(payload: &[u8]) -> Result<WireMessage, ProtocolError>
     if payload.len() > MAX_FRAME_SIZE {
         return Err(ProtocolError::FrameTooLarge(payload.len()));
     }
-    Ok(bincode::deserialize(payload)?)
+    use bincode::Options;
+    Ok(bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .with_limit(payload.len() as u64)
+        .reject_trailing_bytes()
+        .deserialize(payload)?)
 }
 
 pub async fn write_frame<W>(writer: &mut W, message: &WireMessage) -> Result<(), ProtocolError>
@@ -584,4 +632,93 @@ fn read_bytes<const N: usize>(payload: &[u8], offset: &mut usize) -> [u8; N] {
     value.copy_from_slice(&payload[*offset..*offset + N]);
     *offset += N;
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_size_matches_wire_format_for_utf8_and_rgba() {
+        for payload in [
+            ClipboardPayload::Text("Привет".into()),
+            ClipboardPayload::Image {
+                width: 2,
+                height: 1,
+                rgba: vec![0; 8],
+            },
+        ] {
+            let size = payload.encoded_frame_size().unwrap();
+            let message = WireMessage::Clipboard {
+                session_id: 1,
+                sequence: 4,
+                payload,
+            };
+            let mut encoded = encode_wire_payload(&message).unwrap();
+            assert_eq!(encoded.len(), size);
+            assert_eq!(decode_wire_payload(&encoded).unwrap(), message);
+            encoded.push(0);
+            assert!(decode_wire_payload(&encoded).is_err());
+        }
+    }
+
+    #[test]
+    fn pointer_and_keyboard_datagrams_round_trip_without_truncation() {
+        for event in [
+            InputEvent::Pointer(PointerEvent::Motion {
+                time: 1,
+                dx: -2.5,
+                dy: 1.0,
+            }),
+            InputEvent::Pointer(PointerEvent::Axis {
+                time: 2,
+                axis: 0,
+                value: -0.5,
+            }),
+            InputEvent::Pointer(PointerEvent::AxisDiscrete120 {
+                axis: 1,
+                value: 120,
+            }),
+            InputEvent::Pointer(PointerEvent::Button {
+                time: 3,
+                button: 1,
+                state: 0,
+            }),
+            InputEvent::Keyboard(KeyboardEvent::Key {
+                time: 4,
+                key: 42,
+                state: 1,
+            }),
+            InputEvent::Keyboard(KeyboardEvent::Modifiers {
+                depressed: 1,
+                latched: 2,
+                locked: 3,
+                group: 4,
+            }),
+        ] {
+            let message = InputDatagram::new(1, 2, 3, event);
+            let encoded = encode_datagram(&message).unwrap();
+            assert_eq!(decode_datagram(encoded.as_ref()).unwrap(), message);
+            assert!(decode_datagram(&encoded[..encoded.len() - 1]).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_pointer_values_are_never_emulated() {
+        for event in [
+            InputEvent::Pointer(PointerEvent::Motion {
+                time: 0,
+                dx: f64::NAN,
+                dy: 1.0,
+            }),
+            InputEvent::Pointer(PointerEvent::Axis {
+                time: 0,
+                axis: 1,
+                value: f64::INFINITY,
+            }),
+        ] {
+            assert!(!event.is_finite());
+            assert!(encode_datagram(&InputDatagram::new(1, 2, 3, event)).is_err());
+        }
+    }
 }

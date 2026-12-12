@@ -350,7 +350,7 @@ impl Engine {
         let Some(receiving) = self.receiving.as_mut() else {
             return;
         };
-        if receiving.device_id != id || receiving.transfer_id != transfer_id {
+        if receiving.device_id != id || receiving.transfer_id != transfer_id || !event.is_finite() {
             return;
         }
         if reliable {

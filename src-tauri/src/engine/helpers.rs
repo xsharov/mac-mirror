@@ -113,7 +113,7 @@ fn invert_scroll(event: protocol::InputEvent) -> protocol::InputEvent {
             value,
         }) => protocol::InputEvent::Pointer(protocol::PointerEvent::AxisDiscrete120 {
             axis: 0,
-            value: -value,
+            value: value.saturating_neg(),
         }),
         event => event,
     }
