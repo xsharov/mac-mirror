@@ -105,24 +105,17 @@ impl Engine {
             }
         }
         if self.emulation.is_none() {
-            let emulation_backend = platform_emulation_backend();
-            match InputEmulation::new(emulation_backend).await {
-                Ok(emulation) => {
-                    match EmulationService::start(
-                        emulation,
-                        self.settings.linear_mouse_movement,
-                        #[cfg(target_os = "macos")]
-                        self.event_tx.clone(),
-                    ) {
-                        Ok(service) => {
-                            self.emulation = Some(service);
-                            self.snapshot.emulation_ready = true;
-                        }
-                        Err(error) => {
-                            self.platform_error =
-                                Some(format!("mouse emulation unavailable: {error}"))
-                        }
-                    }
+            match EmulationService::start(
+                platform_emulation_backend(),
+                self.settings.linear_mouse_movement,
+                #[cfg(target_os = "macos")]
+                self.event_tx.clone(),
+            )
+            .await
+            {
+                Ok(service) => {
+                    self.emulation = Some(service);
+                    self.snapshot.emulation_ready = true;
                 }
                 Err(error) => {
                     self.platform_error = Some(format!("input emulation unavailable: {error}"))

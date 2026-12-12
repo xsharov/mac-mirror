@@ -58,6 +58,10 @@ impl MacPointer {
         self.motion.returning()
     }
 
+    pub(super) fn can_coalesce(&self) -> bool {
+        self.linear && self.buttons.is_empty() && self.displays.len() == 1
+    }
+
     fn refresh_displays(&mut self) {
         let _span = super::Span::new(super::Timing::DisplayRefresh);
         self.motion

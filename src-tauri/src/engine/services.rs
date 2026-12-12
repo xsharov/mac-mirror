@@ -134,6 +134,8 @@ impl CaptureService {
 }
 
 enum EmulationRequest {
+    #[cfg(all(test, target_os = "macos"))]
+    Pause(oneshot::Sender<thread::ThreadId>, Receiver<()>),
     Create(EmulationHandle, Edge, oneshot::Sender<Result<(), String>>),
     Consume(input_event::Event, EmulationHandle, std::time::Instant),
     Destroy(EmulationHandle, oneshot::Sender<()>),
@@ -145,19 +147,38 @@ struct EmulationService {
 }
 
 impl EmulationService {
-    fn start(
-        mut emulation: InputEmulation,
+    async fn start(
+        backend: Option<input_emulation::Backend>,
         linear_mouse_movement: bool,
         #[cfg(target_os = "macos")] event_tx: tokio_mpsc::Sender<NetworkEvent>,
     ) -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
-        let mut pointer = macos_pointer::MacPointer::new(linear_mouse_movement)?;
         #[cfg(not(target_os = "macos"))]
         let _ = linear_mouse_movement;
-        let (request_tx, mut request_rx) = tokio_mpsc::unbounded_channel();
+        let (request_tx, request_rx) = tokio_mpsc::unbounded_channel();
+        #[cfg(target_os = "macos")]
+        let request_rx = motion_queue::MotionQueue::new(request_rx);
+        let mut request_rx = request_rx;
         let (terminate_tx, mut terminate_rx) =
             tokio_mpsc::unbounded_channel::<oneshot::Sender<()>>();
-        tokio::task::spawn_local(async move {
+        let (ready, started) = oneshot::channel();
+        let run = move || async move {
+            let mut emulation = match InputEmulation::new(backend).await {
+                Ok(emulation) => emulation,
+                Err(error) => {
+                    let _ = ready.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            #[cfg(target_os = "macos")]
+            let mut pointer = match macos_pointer::MacPointer::new(linear_mouse_movement) {
+                Ok(pointer) => pointer,
+                Err(error) => {
+                    emulation.terminate().await;
+                    let _ = ready.send(Err(error));
+                    return;
+                }
+            };
+            let _ = ready.send(Ok(()));
             let mut handles = HashSet::new();
 
             loop {
@@ -181,6 +202,11 @@ impl EmulationService {
                 };
 
                 match request {
+                    #[cfg(all(test, target_os = "macos"))]
+                    EmulationRequest::Pause(entered, resume) => {
+                        let _ = entered.send(thread::current().id());
+                        let _ = resume.recv_timeout(Duration::from_secs(5));
+                    }
                     EmulationRequest::Create(handle, edge, reply) => {
                         #[cfg(not(target_os = "macos"))]
                         let _ = edge;
@@ -198,6 +224,12 @@ impl EmulationService {
                         if pointer.returning() {
                             continue;
                         }
+                        #[cfg(target_os = "macos")]
+                        let event = if pointer.can_coalesce() {
+                            request_rx.coalesce(event, handle)
+                        } else {
+                            event
+                        };
                         let span = Span::new(Timing::EmulationCall);
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
@@ -250,7 +282,25 @@ impl EmulationService {
                     }
                 }
             }
-        });
+        };
+        #[cfg(target_os = "macos")]
+        thread::Builder::new()
+            .name("mac-mirror-emulation".into())
+            .spawn(move || {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => LocalSet::new().block_on(&runtime, run()),
+                    Err(error) => log::error!("failed to start emulation runtime: {error}"),
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        #[cfg(not(target_os = "macos"))]
+        tokio::task::spawn_local(run());
+        started
+            .await
+            .map_err(|_| "input emulation failed to start")??;
         Ok(Self {
             request_tx,
             terminate_tx,

@@ -279,6 +279,50 @@ async fn rotated_mac_returns_over_tcp_only_for_the_active_transfer() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
+async fn udp_reception_keeps_running_while_mac_emulation_is_blocked() {
+    LocalSet::new()
+        .run_until(async {
+            let receiver = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+            let destination = receiver.local_addr().unwrap();
+            let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let (tx, mut rx) = tokio_mpsc::channel(64);
+            let task = spawn_udp_receiver(receiver, tx.clone());
+            let service = EmulationService::start(Some(input_emulation::Backend::Dummy), true, tx)
+                .await
+                .unwrap();
+            let (entered, paused) = oneshot::channel();
+            let (resume, wait) = mpsc::channel();
+            service
+                .request_tx
+                .send(EmulationRequest::Pause(entered, wait))
+                .unwrap();
+            assert_ne!(paused.await.unwrap(), thread::current().id());
+            let motion = protocol::InputEvent::Pointer(protocol::PointerEvent::Motion {
+                time: 0,
+                dx: 1.0,
+                dy: -0.5,
+            });
+            for sequence in 1..=44 {
+                let packet =
+                    protocol::encode_datagram(&InputDatagram::new(1, 2, sequence, motion)).unwrap();
+                sender.send_to(packet.as_ref(), destination).await.unwrap();
+                let event = timeout(Duration::from_secs(2), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(event, NetworkEvent::Input(_, input, _) if input.sequence == sequence)
+                );
+            }
+            resume.send(()).unwrap();
+            service.terminate().await;
+            task.abort();
+        })
+        .await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
 async fn mac_pointer_returns_to_windows_without_a_native_capture_event() {
     LocalSet::new()
         .run_until(async {
@@ -297,11 +341,15 @@ async fn mac_pointer_returns_to_windows_without_a_native_capture_event() {
                 .await
                 .unwrap();
             engine.capture = Some(CaptureService::start(capture));
-            let emulation = InputEmulation::new(Some(input_emulation::Backend::Dummy))
+            engine.emulation = Some(
+                EmulationService::start(
+                    Some(input_emulation::Backend::Dummy),
+                    true,
+                    engine.event_tx.clone(),
+                )
                 .await
-                .unwrap();
-            engine.emulation =
-                Some(EmulationService::start(emulation, true, engine.event_tx.clone()).unwrap());
+                .unwrap(),
+            );
             assert!(!macos_pointer::display_bounds().is_empty());
             for transfer_id in [10, 11] {
                 engine

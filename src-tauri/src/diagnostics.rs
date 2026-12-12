@@ -30,6 +30,8 @@ metrics!(Counter,
     UdpOutOfOrder => "udpOutOfOrder", UdpSequenceJumps => "udpSequenceJumps",
     ReliableReceived => "reliableReceived", EmulationQueued => "emulationQueued",
     EmulationApplied => "emulationApplied", EmulationErrors => "emulationErrors",
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    MotionCoalesced => "motionCoalesced",
     UdpSendErrors => "udpSendErrors", EventsDropped => "diagnosticEventsDropped",
 );
 metrics!(Timing,

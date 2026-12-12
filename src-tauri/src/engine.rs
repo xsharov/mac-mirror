@@ -14,6 +14,8 @@ mod admission;
 #[cfg(target_os = "macos")]
 mod macos_pointer;
 #[cfg(any(target_os = "macos", test))]
+mod motion_queue;
+#[cfg(any(target_os = "macos", test))]
 mod pointer_motion;
 use admission::{AdmissionLimiter, AdmissionPermit, pending_has_capacity};
 use input_capture::{CaptureEvent, CaptureHandle, InputCapture};
