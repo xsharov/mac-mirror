@@ -242,10 +242,10 @@ impl LayoutSwitchState {
     fn flush_pending(&mut self) -> Vec<protocol::InputEvent> {
         let pending = std::mem::take(&mut self.pending);
         for event in &pending {
-            if let protocol::KeyboardEvent::Key { key, .. } = event {
-                if let Some(bit) = candidate_bit(*key) {
-                    self.forwarded |= bit;
-                }
+            if let protocol::KeyboardEvent::Key { key, .. } = event
+                && let Some(bit) = candidate_bit(*key)
+            {
+                self.forwarded |= bit;
             }
         }
         pending

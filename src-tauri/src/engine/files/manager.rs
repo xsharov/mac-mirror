@@ -64,6 +64,7 @@ impl Engine {
                         }
                     }
                 }
+                #[cfg(windows)]
                 FileBridgeEvent::DragStart { edge, paths } => {
                     let peer_id = self
                         .settings
@@ -88,6 +89,7 @@ impl Engine {
                     }
                 }
                 FileBridgeEvent::Failure(error) => self.set_error(error),
+                #[cfg(windows)]
                 FileBridgeEvent::DragCancelled { edge } => {
                     let _ = edge;
                 }

@@ -28,7 +28,7 @@ impl TryFrom<isize> for ClipboardGeneration {
 
     fn try_from(value: isize) -> Result<Self, Self::Error> {
         u64::try_from(value)
-            .map(Self)
+            .map(Self::new)
             .map_err(|_| "clipboard generation must not be negative")
     }
 }
@@ -107,10 +107,12 @@ pub enum FileBridgeEvent {
         generation: ClipboardGeneration,
         paths: Vec<PathBuf>,
     },
+    #[cfg(windows)]
     DragStart {
         edge: Edge,
         paths: Vec<PathBuf>,
     },
+    #[cfg(windows)]
     DragCancelled {
         edge: Edge,
     },

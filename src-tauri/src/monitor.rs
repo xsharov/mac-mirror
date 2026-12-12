@@ -18,6 +18,7 @@ pub enum MonitorError {
     #[cfg(not(any(windows, target_os = "macos")))]
     #[error("monitor input switching is not supported on this platform")]
     Unsupported,
+    #[cfg(windows)]
     #[error("monitor not found: {0}")]
     NotFound(String),
     #[error("monitor operation failed: {0}")]
@@ -295,26 +296,26 @@ mod platform {
     }
 
     fn resolve_m1ddc() -> Result<PathBuf, MonitorError> {
-        if let Ok(configured) = configured_path().read() {
-            if let Some(path) = configured.as_ref() {
-                return existing_path(path).ok_or_else(|| {
-                    MonitorError::Platform(format!(
-                        "configured m1ddc executable does not exist: {}",
-                        path.display()
-                    ))
-                });
-            }
+        if let Ok(configured) = configured_path().read()
+            && let Some(path) = configured.as_ref()
+        {
+            return existing_path(path).ok_or_else(|| {
+                MonitorError::Platform(format!(
+                    "configured m1ddc executable does not exist: {}",
+                    path.display()
+                ))
+            });
         }
 
         let mut candidates = Vec::new();
         if let Some(path) = env::var_os("M1DDC_PATH") {
             candidates.push(PathBuf::from(path));
         }
-        if let Ok(executable) = env::current_exe() {
-            if let Some(directory) = executable.parent() {
-                candidates.push(directory.join("m1ddc"));
-                candidates.push(directory.join("../Resources/m1ddc"));
-            }
+        if let Ok(executable) = env::current_exe()
+            && let Some(directory) = executable.parent()
+        {
+            candidates.push(directory.join("m1ddc"));
+            candidates.push(directory.join("../Resources/m1ddc"));
         }
         candidates.push(PathBuf::from("/opt/homebrew/bin/m1ddc"));
         candidates.push(PathBuf::from("/usr/local/bin/m1ddc"));
