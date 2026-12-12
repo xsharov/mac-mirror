@@ -161,6 +161,7 @@ impl Engine {
                 items,
             },
         );
+        self.schedule_transfer_deadline(transfer_id, 0, OUTGOING_OFFER_TIMEOUT);
         if trigger == FileTransferTrigger::Clipboard {
             self.start_file_preparation(transfer_id);
         }
@@ -190,6 +191,10 @@ impl Engine {
         let trigger = FileTransferTrigger::from(trigger);
         if trigger == FileTransferTrigger::Clipboard && !self.settings.clipboard_enabled {
             self.reject_file_offer(peer_id, &binding, "clipboard sharing is disabled");
+            return;
+        }
+        if trigger == FileTransferTrigger::Clipboard && self.file_bridge.is_none() {
+            self.reject_file_offer(peer_id, &binding, "file clipboard bridge is unavailable");
             return;
         }
         let pending_from_peer = self

@@ -89,15 +89,13 @@ impl Engine {
                     self.fail_file_transfer(transfer_id, error);
                     return;
                 }
-                let completion = received.clone();
-                self.finish_received_file_transfer(transfer_id, received)
-                    .await;
+                self.finish_received_file_transfer(transfer_id, &received);
                 let active = self
                     .file_transfers
                     .get(&transfer_id)
                     .is_some_and(|transfer| !transfer.finalized);
                 if active {
-                    self.complete_file_transfer(transfer_id, Some(&completion));
+                    self.complete_file_transfer(transfer_id, Some(&received));
                 }
             }
             Err(error) => {
@@ -148,7 +146,7 @@ impl Engine {
                     transfer_id,
                 },
             );
-            self.schedule_incoming_transfer_deadline(transfer_id, generation);
+            self.schedule_transfer_deadline(transfer_id, generation, INCOMING_TRANSFER_DEADLINE);
         }
     }
 
@@ -212,8 +210,7 @@ impl Engine {
                 } => Some((destination.clone(), offered_receive_roots(items))),
                 _ => None,
             };
-            transfer.cancellation.cancel();
-            transfer.finalized = true;
+            transfer.finalize();
             transfer.snapshot.status = FileTransferStatus::Cancelled;
             transfer.snapshot.error.clear();
             (
@@ -288,8 +285,7 @@ impl Engine {
                     _ => None,
                 });
         if let Some(transfer) = self.file_transfers.get_mut(&transfer_id) {
-            transfer.cancellation.cancel();
-            transfer.finalized = true;
+            transfer.finalize();
             if transfer.snapshot.status != FileTransferStatus::Cancelled {
                 transfer.snapshot.status = FileTransferStatus::Failed;
                 transfer.snapshot.error = error.clone();
@@ -326,7 +322,6 @@ impl Engine {
         transfer_id: FileTransferId,
         received: Option<&ReceivedTransfer>,
     ) {
-        let mut clipboard = false;
         if let Some(transfer) = self.file_transfers.get_mut(&transfer_id) {
             if transfer.finalized
                 || matches!(
@@ -336,9 +331,7 @@ impl Engine {
             {
                 return;
             }
-            transfer.finalized = true;
-            clipboard = transfer.snapshot.direction == FileTransferDirection::Incoming
-                && transfer.snapshot.trigger == FileTransferTrigger::Clipboard;
+            transfer.finalize();
             transfer.snapshot.status = FileTransferStatus::Completed;
             transfer.snapshot.error.clear();
             transfer.snapshot.current_path.clear();
@@ -350,15 +343,12 @@ impl Engine {
                 transfer.snapshot.bytes_done = transfer.snapshot.total_bytes;
             }
         }
-        if clipboard {
-            self.schedule_file_clipboard_cleanup(transfer_id);
-        }
     }
 
-    async fn finish_received_file_transfer(
+    fn finish_received_file_transfer(
         &mut self,
         transfer_id: FileTransferId,
-        received: ReceivedTransfer,
+        received: &ReceivedTransfer,
     ) {
         let Some(transfer) = self.file_transfers.get(&transfer_id) else {
             return;
@@ -386,13 +376,14 @@ impl Engine {
                 if let Err(error) = result {
                     self.fail_file_transfer(transfer_id, error);
                 } else {
+                    self.active_file_clipboard = Some(transfer_id);
                     self.complete_deferred_file_paste(transfer_id);
                 }
             }
             FileTransferTrigger::DragDrop => {
                 let result = match &transfer.role {
                     ManagedFileTransferRole::Incoming { items, .. } => {
-                        shelf_received_paths(&received, items)
+                        shelf_received_paths(received, items)
                     }
                     _ => Err("received shelf transfer is not incoming".to_owned()),
                 }

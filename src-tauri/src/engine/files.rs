@@ -60,6 +60,20 @@ struct ManagedFileTransfer {
     order: u64,
 }
 
+impl ManagedFileTransfer {
+    fn finalize(&mut self) {
+        self.finalized = true;
+        self.cancellation.cancel();
+        if let ManagedFileTransferRole::Outgoing {
+            paths, prepared, ..
+        } = &mut self.role
+        {
+            *paths = None;
+            *prepared = None;
+        }
+    }
+}
+
 enum ManagedFileTransferRole {
     Outgoing {
         paths: Option<Vec<PathBuf>>,

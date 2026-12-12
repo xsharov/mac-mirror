@@ -154,6 +154,16 @@ impl ShelfRow {
         if paths.is_empty() {
             return;
         }
+        if paths.iter().any(|path| {
+            !path
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_file() || metadata.is_dir())
+        }) {
+            self.ivars().status.setStringValue(&NSString::from_str(
+                "Some received files are no longer available. Send them again.",
+            ));
+            return;
+        }
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let workspace = NSWorkspace::sharedWorkspace();
         let mut items = Vec::with_capacity(paths.len());

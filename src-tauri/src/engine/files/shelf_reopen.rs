@@ -70,12 +70,32 @@ fn reopened_shelf_paths(
     let destination = destination
         .filter(|path| path.is_absolute())
         .ok_or_else(|| "received file shelf destination is unavailable".to_owned())?;
+    if !destination
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return Err("received file shelf destination is no longer available".to_owned());
+    }
     items
         .iter()
         .map(|item| {
-            NormalizedRelativePath::parse(item.name.clone())
-                .map(|path| path.join_to(destination))
-                .map_err(|error| error.to_string())
+            let path = NormalizedRelativePath::parse(item.name.clone())
+                .map_err(|error| error.to_string())?
+                .join_to(destination);
+            let valid = path.symlink_metadata().is_ok_and(|metadata| {
+                if item.is_directory {
+                    metadata.is_dir()
+                } else {
+                    metadata.is_file() && Some(metadata.len()) == item.size
+                }
+            });
+            if !valid {
+                return Err(format!(
+                    "received item is missing or changed: {}",
+                    item.name
+                ));
+            }
+            Ok(path)
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -102,12 +122,15 @@ mod shelf_reopen_tests {
 
     #[test]
     fn reopened_completed_shelf_exposes_original_roots_in_offer_order() {
-        let destination = std::env::temp_dir().join("shelf-reopen");
+        let cache = tempfile::tempdir().unwrap();
+        let destination = cache.path();
+        std::fs::write(destination.join("note.txt"), b"note").unwrap();
+        std::fs::create_dir(destination.join("Photos")).unwrap();
         assert_eq!(
             reopened_shelf_paths(
                 true,
                 FileTransferStatus::Completed,
-                Some(&destination),
+                Some(destination),
                 &items()
             )
             .unwrap(),
@@ -115,6 +138,26 @@ mod shelf_reopen_tests {
                 destination.join("note.txt"),
                 destination.join("Photos")
             ]),
+        );
+        std::fs::write(destination.join("note.txt"), b"changed").unwrap();
+        assert!(
+            reopened_shelf_paths(
+                true,
+                FileTransferStatus::Completed,
+                Some(destination),
+                &items()
+            )
+            .is_err()
+        );
+        std::fs::remove_file(destination.join("note.txt")).unwrap();
+        assert!(
+            reopened_shelf_paths(
+                true,
+                FileTransferStatus::Completed,
+                Some(destination),
+                &items()
+            )
+            .is_err()
         );
     }
 

@@ -94,7 +94,7 @@ impl Engine {
                     .await;
             }
             NetworkEvent::TransferDeadline(transfer_id, generation) => {
-                self.handle_incoming_transfer_deadline(transfer_id, generation);
+                self.handle_transfer_deadline(transfer_id, generation);
             }
             NetworkEvent::ListenerError(error) => self.set_error(error),
         }

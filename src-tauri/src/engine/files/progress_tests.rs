@@ -151,3 +151,61 @@ async fn incoming_disconnect_during_completion_gap_remains_failed() {
     assert_eq!(transfer.snapshot.status, FileTransferStatus::Failed);
     assert_eq!(transfer.snapshot.error, "peer disconnected");
 }
+
+#[tokio::test(start_paused = true)]
+async fn unanswered_offers_expire_and_release_sources_but_accepted_ones_continue() {
+    LocalSet::new()
+        .run_until(async {
+            let mut engine = engine();
+            let waiting = add_transfer(&mut engine, false);
+            let accepted = add_transfer(&mut engine, false);
+            let transfer = engine.file_transfers.get_mut(&waiting).unwrap();
+            transfer.role = ManagedFileTransferRole::Outgoing {
+                paths: Some(vec![PathBuf::from("report.txt")]),
+                preparing: false,
+                prepared: None,
+                accepted: false,
+                started: false,
+                attempts: 0,
+            };
+            transfer.snapshot.status = FileTransferStatus::Connecting;
+            engine.schedule_transfer_deadline(waiting, 0, OUTGOING_OFFER_TIMEOUT);
+            tokio::task::yield_now().await;
+            tokio::time::advance(OUTGOING_OFFER_TIMEOUT).await;
+            let timeout = engine.event_rx.recv().await.unwrap();
+            engine.handle_network(timeout).await;
+            let transfer = &engine.file_transfers[&waiting];
+            assert_eq!(transfer.snapshot.status, FileTransferStatus::Failed);
+            assert!(transfer.cancellation.is_cancelled());
+            assert!(matches!(
+                transfer.role,
+                ManagedFileTransferRole::Outgoing {
+                    paths: None,
+                    prepared: None,
+                    ..
+                }
+            ));
+            engine.handle_transfer_deadline(accepted, 0);
+            assert!(!engine.file_transfers[&accepted].finalized);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn later_clipboard_changes_do_not_reschedule_cleanup_for_the_entire_history() {
+    let mut engine = engine();
+    let old = add_transfer(&mut engine, true);
+    engine
+        .file_transfers
+        .get_mut(&old)
+        .unwrap()
+        .snapshot
+        .trigger = FileTransferTrigger::Clipboard;
+    engine.complete_file_transfer(old, None);
+    engine.note_local_clipboard_change();
+    assert_eq!(
+        engine.file_transfers[&old].snapshot.status,
+        FileTransferStatus::Completed
+    );
+    assert_eq!(engine.active_file_clipboard, None);
+}

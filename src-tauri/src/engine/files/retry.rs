@@ -1,6 +1,7 @@
 const MAX_FILE_TRANSFER_ATTEMPTS: u8 = 3;
 const FILE_TRANSFER_RETRY_BASE: Duration = Duration::from_millis(200);
 const INCOMING_TRANSFER_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
+const OUTGOING_OFFER_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl TransferTaskError {
     fn network(message: String) -> Self {
@@ -209,23 +210,54 @@ impl Engine {
                 });
             }
             FileTransferDirection::Incoming => {
-                self.schedule_incoming_transfer_deadline(transfer_id, generation);
+                self.schedule_transfer_deadline(
+                    transfer_id,
+                    generation,
+                    INCOMING_TRANSFER_DEADLINE,
+                );
             }
         }
         true
     }
 
-    fn schedule_incoming_transfer_deadline(&self, transfer_id: FileTransferId, generation: u8) {
+    fn schedule_transfer_deadline(
+        &self,
+        transfer_id: FileTransferId,
+        generation: u8,
+        delay: Duration,
+    ) {
+        let cancellation = self.file_transfers[&transfer_id].cancellation.clone();
         let event_tx = self.event_tx.clone();
         tokio::task::spawn_local(async move {
-            sleep(INCOMING_TRANSFER_DEADLINE).await;
+            tokio::select! {
+                _ = cancellation.cancelled() => return,
+                _ = sleep(delay) => {}
+            }
             let _ = event_tx
                 .send(NetworkEvent::TransferDeadline(transfer_id, generation))
                 .await;
         });
     }
 
-    fn handle_incoming_transfer_deadline(&mut self, transfer_id: FileTransferId, generation: u8) {
+    fn handle_transfer_deadline(&mut self, transfer_id: FileTransferId, generation: u8) {
+        if let Some(transfer) = self.file_transfers.get(&transfer_id)
+            && let ManagedFileTransferRole::Outgoing {
+                accepted, started, ..
+            } = &transfer.role
+        {
+            if outgoing_accept_is_allowed(
+                transfer.finalized,
+                transfer.snapshot.status,
+                *accepted,
+                *started,
+            ) {
+                let error =
+                    "timed out waiting for the receiver to accept the file offer".to_owned();
+                self.notify_file_failure(transfer_id, &error);
+                self.fail_file_transfer(transfer_id, error);
+            }
+            return;
+        }
         let expired = self
             .file_transfers
             .get(&transfer_id)

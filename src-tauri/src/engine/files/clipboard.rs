@@ -86,21 +86,21 @@ impl Engine {
 
     fn advance_clipboard_epoch(&mut self) -> u64 {
         self.latest_clipboard_epoch = self.latest_clipboard_epoch.wrapping_add(1).max(1);
+        if let Some(id) = self.active_file_clipboard.take() {
+            self.schedule_file_clipboard_cleanup(id);
+        }
         let stale = self
             .file_transfers
             .iter()
             .filter(|(_, transfer)| {
                 transfer.snapshot.direction == FileTransferDirection::Incoming
                     && transfer.snapshot.trigger == FileTransferTrigger::Clipboard
+                    && !is_terminal_status(transfer.snapshot.status)
             })
-            .map(|(id, transfer)| (*id, is_terminal_status(transfer.snapshot.status)))
+            .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        for (id, terminal) in stale {
-            if terminal {
-                self.schedule_file_clipboard_cleanup(id);
-            } else {
-                self.cancel_file_transfer_id(id, true);
-            }
+        for id in stale {
+            self.cancel_file_transfer_id(id, true);
         }
         self.latest_clipboard_epoch
     }

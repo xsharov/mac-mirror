@@ -328,6 +328,7 @@ struct Engine {
     next_file_transfer_order: u64,
     remote_clipboard_sequences: HashMap<DeviceId, (SessionId, u64)>,
     latest_clipboard_epoch: u64,
+    active_file_clipboard: Option<FileTransferId>,
     clipboard_arbiter: ClipboardGenerationArbiter,
     pending: HashMap<uuid::Uuid, PendingConnection>,
     control: Option<ControlState>,

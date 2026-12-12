@@ -22,6 +22,7 @@ impl Engine {
             next_file_transfer_order: 1,
             remote_clipboard_sequences: HashMap::new(),
             latest_clipboard_epoch: 0,
+            active_file_clipboard: None,
             clipboard_arbiter: ClipboardGenerationArbiter::default(),
             pending: HashMap::new(),
             control: None,
