@@ -1,6 +1,7 @@
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionState {
+    pub macos: bool,
     pub accessibility: bool,
     pub input_monitoring: bool,
     pub input_control: bool,
@@ -9,6 +10,7 @@ pub struct PermissionState {
 #[cfg(not(target_os = "macos"))]
 pub fn state() -> PermissionState {
     PermissionState {
+        macos: false,
         accessibility: true,
         input_monitoring: true,
         input_control: true,
@@ -60,6 +62,7 @@ mod macos {
 
     pub fn state() -> PermissionState {
         PermissionState {
+            macos: true,
             accessibility: unsafe { AXIsProcessTrusted() != 0 },
             input_monitoring: unsafe { CGPreflightListenEventAccess() != 0 },
             input_control: unsafe { CGPreflightPostEventAccess() != 0 },

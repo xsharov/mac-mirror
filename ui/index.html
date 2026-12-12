@@ -104,7 +104,7 @@
                 <div><h2 id="addPeerTitle">Add device</h2><p>Direct LAN connection.</p></div>
               </div>
               <form id="addPeerForm">
-                <label class="field add-address-field"><span>IP address and port</span><input id="peerAddress" name="address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.42:4242" required></label>
+                <label class="field add-address-field"><span>IPv4 address and port</span><input id="peerAddress" name="address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.42:4242" required></label>
                 <label class="field"><span>Name <em>optional</em></span><input id="peerName" name="name" type="text" autocomplete="off" placeholder="Studio Mac"></label>
                 <label class="field add-edge-field"><span>Edge</span><select id="peerEdge" name="edge"><option value="right">Right</option><option value="left">Left</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
                 <button class="button button-primary button-full" type="submit"><span>Add device</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
@@ -244,7 +244,7 @@
             <div class="monitor-list" id="monitorList"><div class="subtle-empty">No compatible monitors detected.</div></div>
           </article>
 
-          <article class="setup-card permission-card" id="permissionCard">
+          <article class="setup-card permission-card" id="permissionCard" hidden>
             <div class="card-heading">
               <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.2c0 4.5 3.2 8.6 7.5 9.8 4.3-1.2 7.5-5.3 7.5-9.8V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
               <div><h2>System access</h2><p id="permissionSummary">Checking input permissions…</p></div>

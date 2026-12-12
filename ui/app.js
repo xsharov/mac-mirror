@@ -335,8 +335,10 @@
   function renderPermissions() {
     const permissions = state.permissions;
     if (!permissions) return;
+    elements.permissionCard.hidden = !permissions.macos;
+    if (!permissions.macos) return;
     const entries = [
-      ["Accessibility", value(permissions, "accessibility") === true],
+      ["Accessibility", permissions.accessibility === true && permissions.inputControl === true],
       ["Input Monitoring", value(permissions, "inputMonitoring", "input_monitoring") === true]
     ];
     const allGranted = entries.every(([, granted]) => granted);
@@ -566,6 +568,8 @@
       elements.lastUpdated.textContent = "Tauri runtime unavailable";
       return;
     }
+    window.setInterval(pollSnapshot, 500);
+    window.setInterval(() => refreshPermissions().catch(() => {}), 15000);
     await Promise.allSettled([
       pollSnapshot(),
       refreshPermissions(),
@@ -574,8 +578,6 @@
         renderMonitors();
       })
     ]);
-    window.setInterval(pollSnapshot, 500);
-    window.setInterval(() => refreshPermissions().catch(() => {}), 15000);
   }
 
   initialize();

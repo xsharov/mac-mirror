@@ -30,6 +30,7 @@
       const active = activeStates.has(status);
       const failed = status === "failed";
       const completed = status === "completed";
+      const indeterminate = active && !transfer.totalBytes;
       const percentage = completed
         ? 100
         : transfer.totalBytes > 0
@@ -45,6 +46,7 @@
           : transfer.totalBytes > 0
             ? `${formatBytes(transfer.bytesDone)} of ${formatBytes(transfer.totalBytes)}`
             : humanize(status);
+      const summary = transfer.currentPath ? detail : completed && transfer.destination ? formatBytes(transfer.bytesDone) : "";
       return `
         <article class="transfer-card is-${status}" data-transfer-id="${escapeHtml(transfer.id)}">
           <div class="transfer-card-head">
@@ -55,12 +57,12 @@
             </div>
             <span class="connection-state state-${status}">${escapeHtml(humanize(status))}</span>
           </div>
-          <div class="transfer-progress${!transfer.totalBytes && active ? " is-indeterminate" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(percentage)}">
-            <span style="width:${transfer.totalBytes || completed ? percentage : 0}%"></span>
+          <div class="transfer-progress${indeterminate ? " is-indeterminate" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${indeterminate ? "" : `aria-valuenow="${Math.round(percentage)}"`}>
+            <span${indeterminate ? "" : ` style="width:${percentage}%"`}></span>
           </div>
           <div class="transfer-meta">
             <span title="${escapeHtml(transfer.currentPath || detail)}">${escapeHtml(transfer.currentPath || detail)}</span>
-            <strong>${escapeHtml(detail)}</strong>
+            <strong title="${escapeHtml(detail)}">${escapeHtml(summary)}</strong>
             ${canOpenShelf ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="open-shelf" data-id="${escapeHtml(transfer.id)}">Open files</button>` : ""}
             ${active ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="cancel" data-id="${escapeHtml(transfer.id)}">Cancel</button>` : ""}
           </div>
