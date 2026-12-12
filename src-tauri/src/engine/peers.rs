@@ -330,6 +330,8 @@ impl Engine {
             emulation.destroy(receiving.return_handle).await;
         }
         if let Some(capture) = self.capture.as_mut() {
+            #[cfg(target_os = "macos")]
+            let _ = capture.release().await;
             let _ = capture.destroy(receiving.return_handle).await;
         }
         self.snapshot.controlled_by = None;

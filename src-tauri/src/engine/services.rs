@@ -134,7 +134,7 @@ impl CaptureService {
 }
 
 enum EmulationRequest {
-    Create(EmulationHandle, oneshot::Sender<Result<(), String>>),
+    Create(EmulationHandle, Edge, oneshot::Sender<Result<(), String>>),
     Consume(input_event::Event, EmulationHandle, std::time::Instant),
     Destroy(EmulationHandle, oneshot::Sender<()>),
 }
@@ -145,7 +145,11 @@ struct EmulationService {
 }
 
 impl EmulationService {
-    fn start(mut emulation: InputEmulation, linear_mouse_movement: bool) -> Result<Self, String> {
+    fn start(
+        mut emulation: InputEmulation,
+        linear_mouse_movement: bool,
+        #[cfg(target_os = "macos")] event_tx: tokio_mpsc::Sender<NetworkEvent>,
+    ) -> Result<Self, String> {
         #[cfg(target_os = "macos")]
         let mut pointer = macos_pointer::MacPointer::new(linear_mouse_movement)?;
         #[cfg(not(target_os = "macos"))]
@@ -177,17 +181,23 @@ impl EmulationService {
                 };
 
                 match request {
-                    EmulationRequest::Create(handle, reply) => {
+                    EmulationRequest::Create(handle, edge, reply) => {
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = edge;
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
                             #[cfg(target_os = "macos")]
-                            pointer.reset();
+                            pointer.enter(edge);
                         }
                         let _ = reply.send(Ok(()));
                     }
                     EmulationRequest::Consume(event, handle, queued_at) => {
                         diagnostics::pending(Gauge::Emulation, -1);
                         diagnostics::elapsed(Timing::EmulationQueue, queued_at.elapsed());
+                        #[cfg(target_os = "macos")]
+                        if pointer.returning() {
+                            continue;
+                        }
                         let span = Span::new(Timing::EmulationCall);
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
@@ -210,6 +220,14 @@ impl EmulationService {
                         };
                         #[cfg(not(target_os = "macos"))]
                         let (handled, mut failed) = (false, false);
+                        #[cfg(target_os = "macos")]
+                        if pointer.returning() {
+                            let tx = event_tx.clone();
+                            tokio::task::spawn_local(async move {
+                                let _ = tx.send(NetworkEvent::ReturnEdge(handle)).await;
+                            });
+                            continue;
+                        }
                         if !handled && let Err(error) = emulation.consume(event, handle).await {
                             failed = true;
                             diagnostics::count(Counter::EmulationErrors);
@@ -239,10 +257,10 @@ impl EmulationService {
         })
     }
 
-    async fn create(&self, handle: EmulationHandle) -> Result<(), String> {
+    async fn create(&self, handle: EmulationHandle, edge: Edge) -> Result<(), String> {
         let (reply, result) = oneshot::channel();
         self.request_tx
-            .send(EmulationRequest::Create(handle, reply))
+            .send(EmulationRequest::Create(handle, edge, reply))
             .map_err(|_| "input emulation stopped".to_owned())?;
         result
             .await

@@ -249,6 +249,8 @@ enum NetworkEvent {
     Wire(DeviceId, SessionId, WireMessage),
     Disconnected(DeviceId, SessionId, String),
     Input(SocketAddr, InputDatagram, std::time::Instant),
+    #[cfg(any(target_os = "macos", test))]
+    ReturnEdge(EmulationHandle),
     InboundTransfer {
         binding: crate::file_transfer::TransferBinding,
         address: SocketAddr,
@@ -324,6 +326,8 @@ struct Engine {
     platform_error: Option<String>,
     clipboard_error: Option<String>,
     capture: Option<CaptureService>,
+    #[cfg(target_os = "macos")]
+    capture_displays: Vec<pointer_motion::Bounds>,
     emulation: Option<EmulationService>,
     clipboard: Option<ClipboardService>,
     file_bridge: Option<FileBridge>,

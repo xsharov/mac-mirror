@@ -24,6 +24,14 @@ The recorder uses a separate thread, a bounded event channel, atomic counters an
 
 Each session records version, platform, process ID and wall-clock start time. Event timestamps within a process use its monotonic uptime. Do not subtract timestamps from different machines as though their clocks were synchronized.
 
+## Returning control after a display change
+
+On the receiving Mac, `input.receiving` records the return edge and a handle for the current handoff. Leaving Windows through its left edge sets the right edge on the Mac. Moving outward there should produce either `input.return_edge` from the incoming pointer motion or `input.return_capture` from the native capture service. The engine sends a TCP `Leave` for the matching handoff. A return can succeed with zero native capture events.
+
+The Mac refreshes its screen bounds when a handoff starts and during movement. After a rotation or display change, the next movement uses the new bounds once refreshed. When idle, `capture.display_changed` marks recreation of the native capture service to discard obsolete screen dimensions. Look for `capture.ready` afterwards.
+
+If control stays on the Mac, use **Release input** on the Mac. Save reports on both devices and check for the receiving and return events with the same handle.
+
 ## Drag checkpoints
 
 Windows traces distinguish reaching the OLE drop target, identifying the source capture window, requesting cancellation, and confirming its release. No `win.drag_enter` means the edge target never received the file drag; it is not evidence of failed Escape delivery. A cancellation request by itself is not proof that the source drag ended.

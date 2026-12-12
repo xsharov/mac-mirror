@@ -72,6 +72,17 @@ impl Engine {
                 diagnostics::elapsed(Timing::NetworkQueue, queued_at.elapsed());
                 self.handle_input(address, datagram).await;
             }
+            #[cfg(any(target_os = "macos", test))]
+            NetworkEvent::ReturnEdge(handle) => {
+                if self
+                    .receiving
+                    .as_ref()
+                    .is_some_and(|receiving| receiving.return_handle == handle)
+                {
+                    diagnostics::event("input.return_edge", serde_json::json!({"handle": handle}));
+                    self.leave_receiving().await;
+                }
+            }
             NetworkEvent::InboundTransfer {
                 binding,
                 address,
@@ -163,7 +174,7 @@ impl Engine {
                     .emulation
                     .as_ref()
                     .expect("emulation checked")
-                    .create(handle as EmulationHandle)
+                    .create(handle as EmulationHandle, edge)
                     .await
                     .is_ok();
                 if !emulation_created {
@@ -180,6 +191,10 @@ impl Engine {
                     return;
                 }
                 self.receiving = Some(ReceivingState::new(id, transfer_id, handle));
+                diagnostics::event(
+                    "input.receiving",
+                    serde_json::json!({"handle":handle,"edge":edge}),
+                );
                 self.snapshot.controlled_by = Some(self.peer_id_for_connection(id));
                 self.set_peer_status(id, PeerStatus::ReceivingInput, None);
                 self.send_control(
@@ -433,6 +448,7 @@ impl Engine {
             && receiving.return_handle == handle
             && matches!(event, CaptureEvent::Begin)
         {
+            diagnostics::event("input.return_capture", serde_json::json!({"handle":handle}));
             self.leave_receiving().await;
             return;
         }

@@ -11,6 +11,7 @@ use foreign_types::ForeignType;
 use input_event::{BTN_BACK, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Event, PointerEvent};
 
 use super::pointer_motion::{Bounds, Point, PointerMotion, click_count};
+use crate::model::Edge;
 
 pub(super) struct MacPointer {
     source: CGEventSource,
@@ -47,9 +48,21 @@ impl MacPointer {
         })
     }
 
-    pub(super) fn reset(&mut self) {
-        self.motion.reset();
+    pub(super) fn enter(&mut self, edge: Edge) {
+        self.motion.enter(edge);
+        self.refresh_displays();
         self.previous_click = None;
+    }
+
+    pub(super) fn returning(&self) -> bool {
+        self.motion.returning()
+    }
+
+    fn refresh_displays(&mut self) {
+        let _span = super::Span::new(super::Timing::DisplayRefresh);
+        self.motion
+            .refresh_displays(&mut self.displays, display_bounds());
+        self.last_displays = Instant::now();
     }
 
     pub(super) fn release(&mut self) {
@@ -60,7 +73,8 @@ impl MacPointer {
                 state: 0,
             }));
         }
-        self.reset();
+        self.motion = PointerMotion::default();
+        self.previous_click = None;
     }
 
     pub(super) fn consume(&mut self, event: Event) -> Result<bool, String> {
@@ -73,10 +87,11 @@ impl MacPointer {
             self.motion.reset();
         }
         self.last_event = Instant::now();
-        if self.last_displays.elapsed() > Duration::from_secs(2) {
-            let _span = super::Span::new(super::Timing::DisplayRefresh);
-            self.displays = display_bounds();
-            self.last_displays = Instant::now();
+        if self.last_displays.elapsed() >= Duration::from_millis(250) {
+            self.refresh_displays();
+        }
+        if self.displays.is_empty() {
+            return Err("no active display for pointer input".to_owned());
         }
         let observed = {
             let _span = super::Span::new(super::Timing::PointerSample);
@@ -197,9 +212,9 @@ impl MacPointer {
     }
 }
 
-fn display_bounds() -> Vec<Bounds> {
-    CGDisplay::active_displays()
-        .unwrap_or_else(|_| vec![CGDisplay::main().id])
+pub(super) fn display_bounds() -> Vec<Bounds> {
+    let mut bounds = CGDisplay::active_displays()
+        .unwrap_or_default()
         .into_iter()
         .map(|id| {
             let bounds = CGDisplay::new(id).bounds();
@@ -212,7 +227,17 @@ fn display_bounds() -> Vec<Bounds> {
                 height: bounds.size.height,
             }
         })
-        .collect()
+        .filter(|bounds| bounds.width >= 1.0 && bounds.height >= 1.0)
+        .collect::<Vec<_>>();
+    bounds.sort_by(|a, b| {
+        a.origin
+            .x
+            .total_cmp(&b.origin.x)
+            .then_with(|| a.origin.y.total_cmp(&b.origin.y))
+            .then_with(|| a.width.total_cmp(&b.width))
+            .then_with(|| a.height.total_cmp(&b.height))
+    });
+    bounds
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]

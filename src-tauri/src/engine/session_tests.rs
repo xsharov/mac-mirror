@@ -216,6 +216,158 @@ async fn oversized_udp_does_not_stop_input_or_pass_as_a_truncated_event() {
 }
 
 #[tokio::test]
+async fn rotated_mac_returns_over_tcp_only_for_the_active_transfer() {
+    use super::pointer_motion::{Bounds, Point, PointerMotion};
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(directory.path(), vec![]);
+            let id = DeviceId::new();
+            engine.settings.approve(id);
+            let (mut client, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let session_id = engine.connections[&id].session_id;
+            protocol::read_handshake_frame(&mut client)
+                .await
+                .unwrap()
+                .unwrap();
+            engine.receiving = Some(ReceivingState::new(id, 42, 3));
+            engine.snapshot.controlled_by = Some(id);
+            engine.handle_network(NetworkEvent::ReturnEdge(2)).await;
+            assert!(engine.receiving.is_some());
+            let origin = Point { x: 0.0, y: 0.0 };
+            let mut displays = vec![Bounds {
+                origin,
+                width: 2560.0,
+                height: 1440.0,
+            }];
+            let mut motion = PointerMotion::default();
+            motion.enter(Edge::Left.opposite());
+            motion.advance(origin, 2000.0, 0.0, true, &displays);
+            motion.refresh_displays(
+                &mut displays,
+                vec![Bounds {
+                    origin,
+                    width: 1440.0,
+                    height: 2560.0,
+                }],
+            );
+            let point = Point {
+                x: 1430.0,
+                y: 1500.0,
+            };
+            motion.advance(point, 10.0, 0.0, true, &displays);
+            assert!(motion.returning());
+            engine.handle_network(NetworkEvent::ReturnEdge(3)).await;
+            assert!(engine.receiving.is_none());
+            assert_eq!(engine.snapshot.controlled_by, None);
+            let response = timeout(Duration::from_secs(2), protocol::read_frame(&mut client))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                response,
+                Some(WireMessage::Leave {
+                    session_id,
+                    transfer_id: 42
+                })
+            );
+            assert!(engine.connections.contains_key(&id));
+        })
+        .await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_pointer_returns_to_windows_without_a_native_capture_event() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(directory.path(), vec![]);
+            let id = DeviceId::new();
+            engine.settings.approve(id);
+            let (mut client, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let session_id = engine.connections[&id].session_id;
+            protocol::read_handshake_frame(&mut client)
+                .await
+                .unwrap()
+                .unwrap();
+            let capture = InputCapture::new(Some(input_capture::Backend::Dummy))
+                .await
+                .unwrap();
+            engine.capture = Some(CaptureService::start(capture));
+            let emulation = InputEmulation::new(Some(input_emulation::Backend::Dummy))
+                .await
+                .unwrap();
+            engine.emulation =
+                Some(EmulationService::start(emulation, true, engine.event_tx.clone()).unwrap());
+            assert!(!macos_pointer::display_bounds().is_empty());
+            for transfer_id in [10, 11] {
+                engine
+                    .handle_wire(
+                        id,
+                        WireMessage::Enter {
+                            session_id,
+                            transfer_id,
+                            edge: Edge::Right,
+                            position: 0.5,
+                        },
+                    )
+                    .await;
+                let ack = timeout(Duration::from_secs(2), protocol::read_frame(&mut client))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    ack,
+                    Some(WireMessage::Ack {
+                        session_id,
+                        transfer_id
+                    })
+                );
+                let source = engine.connections[&id].udp_address;
+                let outward = protocol::InputEvent::Pointer(protocol::PointerEvent::Motion {
+                    time: 0,
+                    dx: 1_000_000.0,
+                    dy: 0.0,
+                });
+                for sequence in 1..=4 {
+                    engine
+                        .handle_input(
+                            source,
+                            InputDatagram::new(session_id, transfer_id, sequence, outward),
+                        )
+                        .await;
+                }
+                let event = timeout(Duration::from_secs(2), engine.event_rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(event, NetworkEvent::ReturnEdge(_)));
+                engine.handle_network(event).await;
+                let leave = timeout(Duration::from_secs(2), protocol::read_frame(&mut client))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    leave,
+                    Some(WireMessage::Leave {
+                        session_id,
+                        transfer_id
+                    })
+                );
+                assert!(engine.event_rx.is_empty());
+                assert!(engine.receiving.is_none());
+                assert!(engine.snapshot.controlled_by.is_none());
+            }
+            engine.emulation.as_ref().unwrap().terminate().await;
+            engine.capture.as_ref().unwrap().terminate().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn manual_release_ends_an_incoming_session_and_notifies_the_sender() {
     LocalSet::new()
         .run_until(async {

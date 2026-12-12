@@ -16,6 +16,8 @@ impl Engine {
             platform_error: None,
             clipboard_error: None,
             capture: None,
+            #[cfg(target_os = "macos")]
+            capture_displays: Vec::new(),
             emulation: None,
             clipboard: None,
             file_bridge: None,
@@ -75,11 +77,24 @@ impl Engine {
                 Err(error) => self.clipboard_error = Some(error.to_string()),
             }
         }
+        #[cfg(target_os = "macos")]
+        if self.control.is_none() && self.receiving.is_none() {
+            let displays = macos_pointer::display_bounds();
+            if !displays.is_empty() && displays != self.capture_displays {
+                self.capture_displays = displays;
+                if let Some(capture) = self.capture.take() {
+                    diagnostics::event("capture.display_changed", serde_json::json!({}));
+                    self.snapshot.capture_ready = false;
+                    let _ = capture.terminate().await;
+                }
+            }
+        }
         let mut capture_started = false;
         if self.capture.is_none() {
             let capture_backend = platform_capture_backend();
             match InputCapture::new(capture_backend).await {
                 Ok(capture) => {
+                    self.capture_handles.clear();
                     self.capture = Some(CaptureService::start(capture));
                     self.snapshot.capture_ready = true;
                     capture_started = true;
@@ -93,7 +108,12 @@ impl Engine {
             let emulation_backend = platform_emulation_backend();
             match InputEmulation::new(emulation_backend).await {
                 Ok(emulation) => {
-                    match EmulationService::start(emulation, self.settings.linear_mouse_movement) {
+                    match EmulationService::start(
+                        emulation,
+                        self.settings.linear_mouse_movement,
+                        #[cfg(target_os = "macos")]
+                        self.event_tx.clone(),
+                    ) {
                         Ok(service) => {
                             self.emulation = Some(service);
                             self.snapshot.emulation_ready = true;
