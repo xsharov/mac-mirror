@@ -214,3 +214,128 @@ async fn oversized_udp_does_not_stop_input_or_pass_as_a_truncated_event() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn manual_release_ends_an_incoming_session_and_notifies_the_sender() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(directory.path(), vec![]);
+            let id = DeviceId::new();
+            engine.settings.approve(id);
+            let (mut client, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let session_id = engine.connections[&id].session_id;
+            assert!(matches!(
+                protocol::read_handshake_frame(&mut client).await.unwrap(),
+                Some(WireMessage::Approved { .. })
+            ));
+            engine.receiving = Some(ReceivingState::new(id, 42, 3));
+            engine.snapshot.controlled_by = Some(id);
+            let (tx, rx) = mpsc::channel();
+            engine.command_rx = rx;
+            let (reply, result) = mpsc::channel();
+            tx.send(EngineCommand::Release(reply)).unwrap();
+            engine.drain_commands().await;
+            result.try_recv().unwrap();
+            assert!(engine.receiving.is_none());
+            assert!(engine.snapshot.controlled_by.is_none());
+            let leave = timeout(Duration::from_secs(2), protocol::read_frame(&mut client))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                leave,
+                Some(WireMessage::Leave {
+                    session_id,
+                    transfer_id: 42
+                })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn slow_handoff_preserves_motion_and_keys_and_expires_without_an_ack() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(directory.path(), vec![]);
+            let id = DeviceId::new();
+            engine.settings.approve(id);
+            let (_client, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let session_id = engine.connections[&id].session_id;
+            engine.begin_control(id).await.unwrap();
+            engine.capture_handles.insert(1, id);
+            for time in 0..1000 {
+                let motion = input_event::Event::Pointer(input_event::PointerEvent::Motion {
+                    time,
+                    dx: 1.0,
+                    dy: -2.0,
+                });
+                engine
+                    .handle_capture(Ok((1, CaptureEvent::Input(motion))))
+                    .await;
+            }
+            let key = input_event::Event::Keyboard(input_event::KeyboardEvent::Key {
+                time: 1001,
+                key: 30,
+                state: 1,
+            });
+            engine
+                .handle_capture(Ok((1, CaptureEvent::Input(key))))
+                .await;
+            let control = engine.control.as_ref().unwrap();
+            assert_eq!(control.pending_inputs.len(), 2);
+            assert!(matches!(
+                control.pending_inputs[0],
+                protocol::InputEvent::Pointer(protocol::PointerEvent::Motion {
+                    dx: 1000.0,
+                    dy: -2000.0,
+                    ..
+                })
+            ));
+            assert_eq!(
+                engine.connections[&id].control_tx.capacity(),
+                CONTROL_QUEUE - 1
+            );
+            let transfer_id = control.transfer_id;
+            engine
+                .handle_wire(
+                    id,
+                    WireMessage::Ack {
+                        session_id,
+                        transfer_id,
+                    },
+                )
+                .await;
+            assert!(engine.control.as_ref().unwrap().pressed_keys.contains(&30));
+            tokio::time::pause();
+            tokio::time::advance(CONTROL_ACK_TIMEOUT).await;
+            engine.expire_unacknowledged_control().await;
+            assert!(engine.control.is_some());
+            engine.release_input().await;
+            engine.begin_control(id).await.unwrap();
+            tokio::time::advance(CONTROL_ACK_TIMEOUT).await;
+            engine.expire_unacknowledged_control().await;
+            assert!(engine.control.is_none());
+            assert_eq!(engine.snapshot.active_peer, None);
+        })
+        .await;
+}
+
+#[test]
+fn shutdown_timeout_does_not_join_a_stalled_thread() {
+    let (release, stalled) = mpsc::channel::<()>();
+    let worker = thread::spawn(move || {
+        let _ = stalled.recv_timeout(Duration::from_secs(2));
+    });
+    let handle = EngineHandle {
+        tx: mpsc::channel().0,
+        worker: Arc::new(Mutex::new(Some(worker))),
+    };
+    assert!(handle.shutdown_with_timeout(Duration::ZERO).is_err());
+    release.send(()).unwrap();
+    handle.shutdown_and_wait().unwrap();
+}

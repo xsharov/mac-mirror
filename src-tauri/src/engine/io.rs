@@ -126,10 +126,7 @@ impl Engine {
                     );
                     return;
                 }
-                self.release_control().await;
-                if let Some(previous) = self.receiving.take() {
-                    self.destroy_receiving(previous).await;
-                }
+                self.release_input().await;
                 if self.capture.is_none() || self.emulation.is_none() {
                     self.send_control(
                         id,
@@ -182,26 +179,7 @@ impl Engine {
                     );
                     return;
                 }
-                self.receiving = Some(ReceivingState {
-                    device_id: id,
-                    transfer_id,
-                    return_handle: handle,
-                    last_reliable_sequence: None,
-                    last_udp_sequence: None,
-                    pressed_buttons: HashSet::new(),
-                    layout_switch: {
-                        #[cfg(target_os = "macos")]
-                        {
-                            LayoutSwitchState::default()
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            LayoutSwitchState
-                        }
-                    },
-                    shortcut_state: ClipboardShortcutState::default(),
-                    deferred_file_paste: None,
-                });
+                self.receiving = Some(ReceivingState::new(id, transfer_id, handle));
                 self.snapshot.controlled_by = Some(self.peer_id_for_connection(id));
                 self.set_peer_status(id, PeerStatus::ReceivingInput, None);
                 self.send_control(
@@ -455,20 +433,7 @@ impl Engine {
             && receiving.return_handle == handle
             && matches!(event, CaptureEvent::Begin)
         {
-            let id = receiving.device_id;
-            let transfer_id = receiving.transfer_id;
-            if let Some(connection) = self.connections.get(&id) {
-                self.send_control(
-                    id,
-                    WireMessage::Leave {
-                        session_id: connection.session_id,
-                        transfer_id,
-                    },
-                );
-            }
-            if let Some(receiving) = self.receiving.take() {
-                self.destroy_receiving(receiving).await;
-            }
+            self.leave_receiving().await;
             return;
         }
         let Some(&peer_id) = self.capture_handles.get(&handle) else {
@@ -477,130 +442,41 @@ impl Engine {
         match event {
             CaptureEvent::Begin => {
                 diagnostics::event("input.capture_begin", serde_json::json!({"handle":handle}));
-                if self
-                    .control
-                    .as_ref()
-                    .is_some_and(|control| control.active_peer != peer_id)
-                {
+                if self.begin_control(peer_id).await.is_err() {
                     self.release_control().await;
                 }
-                let Some(session_id) = self
-                    .connection_key_for_peer(peer_id)
-                    .and_then(|id| self.connections.get(&id))
-                    .map(|connection| connection.session_id)
-                else {
-                    if let Some(capture) = self.capture.as_mut() {
-                        let _ = capture.release().await;
-                    }
-                    return;
-                };
-                if let Some(transfer_id) = self
-                    .control
-                    .as_ref()
-                    .filter(|control| control.active_peer == peer_id)
-                    .map(|control| control.transfer_id)
-                {
-                    self.send_control(
-                        peer_id,
-                        WireMessage::Enter {
-                            session_id,
-                            transfer_id,
-                            edge: self
-                                .settings
-                                .peer(peer_id)
-                                .map(|peer| peer.edge.opposite())
-                                .unwrap_or_default(),
-                            position: 0.5,
-                        },
-                    );
-                    return;
-                }
-                let transfer_id = rand::rng().random();
-                self.control = Some(ControlState {
-                    active_peer: peer_id,
-                    transfer_id,
-                    acknowledged: false,
-                    pressed_keys: HashSet::new(),
-                    pending_inputs: Vec::new(),
-                });
-                self.snapshot.active_peer = Some(peer_id);
-                self.set_peer_status(peer_id, PeerStatus::SendingInput, None);
-                let edge = self
-                    .settings
-                    .peer(peer_id)
-                    .map(|peer| peer.edge.opposite())
-                    .unwrap_or_default();
-                self.send_control(
-                    peer_id,
-                    WireMessage::Enter {
-                        session_id,
-                        transfer_id,
-                        edge,
-                        position: 0.5,
-                    },
-                );
             }
             CaptureEvent::Input(input) => {
-                let Some((active_peer, transfer_id, acknowledged)) =
-                    self.control.as_ref().map(|control| {
-                        (
-                            control.active_peer,
-                            control.transfer_id,
-                            control.acknowledged,
-                        )
-                    })
-                else {
+                let Some(control) = self.control.as_mut() else {
                     return;
                 };
-                if active_peer != peer_id {
+                if control.active_peer != peer_id {
                     return;
                 }
                 let input = normalize_captured_input(input.into());
-                if !acknowledged {
-                    if let Some(control) = self.control.as_mut()
-                        && control.pending_inputs.len() < 256
-                    {
-                        control.pending_inputs.push(input);
-                    }
-                    if let Some(connection) = self
-                        .connection_key_for_peer(peer_id)
-                        .and_then(|id| self.connections.get(&id))
-                    {
-                        self.send_control(
-                            peer_id,
-                            WireMessage::Enter {
-                                session_id: connection.session_id,
-                                transfer_id,
-                                edge: self
-                                    .settings
-                                    .peer(peer_id)
-                                    .map(|p| p.edge.opposite())
-                                    .unwrap_or_default(),
-                                position: 0.5,
-                            },
-                        );
+                if !control.acknowledged {
+                    if !control.queue_input(input) {
+                        self.release_control().await;
                     }
                     return;
                 }
-                if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
-                    key,
-                    state,
-                    ..
-                }) = input
-                    && let Some(control) = self.control.as_mut()
-                {
-                    if state == 0 {
-                        control.pressed_keys.remove(&key);
-                    } else {
-                        control.pressed_keys.insert(key);
-                    }
-                }
+                let transfer_id = control.transfer_id;
                 self.send_input(peer_id, transfer_id, input);
             }
         }
     }
 
     fn send_input(&mut self, id: DeviceId, transfer_id: TransferId, event: protocol::InputEvent) {
+        if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { key, state, .. }) =
+            event
+            && let Some(control) = self.control.as_mut()
+        {
+            if state == 0 {
+                control.pressed_keys.remove(&key);
+            } else {
+                control.pressed_keys.insert(key);
+            }
+        }
         if matches!(event, protocol::InputEvent::Keyboard(_))
             || matches!(
                 event,

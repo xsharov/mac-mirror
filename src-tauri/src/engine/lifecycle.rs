@@ -34,7 +34,6 @@ impl Engine {
             udp_sender: None,
             network_tasks: Vec::new(),
             monitor_tx,
-            shutdown_reply: None,
             shutting_down: false,
         }
     }
@@ -173,21 +172,13 @@ impl Engine {
                             self.capture.take();
                             self.snapshot.capture_ready = false;
                             diagnostics::gauge(Gauge::Capture, 0);
-                            self.release_control().await;
-                            if let Some(receiving) = self.receiving.take() {
-                                if let Some(connection) = self.connections.get(&receiving.device_id) {
-                                    self.send_control(receiving.device_id, WireMessage::Leave {
-                                        session_id: connection.session_id,
-                                        transfer_id: receiving.transfer_id,
-                                    });
-                                }
-                                self.destroy_receiving(receiving).await;
-                            }
+                            self.release_input().await;
                             self.set_error("input capture stopped; retrying the capture service".to_owned());
                         }
                     }
                 }
                 _ = command_tick.tick() => {
+                    self.expire_unacknowledged_control().await;
                     { let _span = Span::new(Timing::Commands); self.drain_commands().await; }
                     { let _span = Span::new(Timing::Clipboard); self.drain_clipboard().await; }
                     { let _span = Span::new(Timing::FileBridge); self.drain_file_bridge().await; }
@@ -198,10 +189,7 @@ impl Engine {
             }
         }
         runtime_probe.abort();
-        self.release_control().await;
-        if let Some(receiving) = self.receiving.take() {
-            self.destroy_receiving(receiving).await;
-        }
+        self.release_input().await;
         for transfer in self.file_transfers.values() {
             transfer.cancellation.cancel();
         }
@@ -222,9 +210,6 @@ impl Engine {
         }
         if let Some(capture) = self.capture.as_ref() {
             let _ = capture.terminate().await;
-        }
-        if let Some(reply) = self.shutdown_reply.take() {
-            let _ = reply.send(());
         }
     }
 
@@ -288,12 +273,11 @@ impl Engine {
                     let result = self.attach_file_bridge(app);
                     let _ = reply.send(result);
                 }
-                EngineCommand::Release => self.release_control().await,
-                EngineCommand::Shutdown => self.shutting_down = true,
-                EngineCommand::ShutdownAndWait(reply) => {
-                    self.shutdown_reply = Some(reply);
-                    self.shutting_down = true;
+                EngineCommand::Release(reply) => {
+                    self.release_input().await;
+                    let _ = reply.send(());
                 }
+                EngineCommand::Shutdown => self.shutting_down = true,
             }
         }
     }

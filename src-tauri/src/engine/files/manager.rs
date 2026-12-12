@@ -78,7 +78,7 @@ impl Engine {
                             FileTransferTrigger::DragDrop,
                         ) {
                             Ok(transfer_id) => {
-                                if let Err(error) = self.arm_file_drag_control(peer_id).await {
+                                if let Err(error) = self.begin_control(peer_id).await {
                                     self.notify_file_failure(transfer_id, &error);
                                     self.fail_file_transfer(transfer_id, error);
                                 }
@@ -94,51 +94,6 @@ impl Engine {
                 FileBridgeEvent::ClipboardPaths { .. } => {}
             }
         }
-    }
-
-    async fn arm_file_drag_control(&mut self, peer_id: DeviceId) -> Result<(), String> {
-        if self
-            .control
-            .as_ref()
-            .is_some_and(|control| control.active_peer != peer_id)
-        {
-            self.release_control().await;
-        }
-        let session_id = self
-            .connection_key_for_peer(peer_id)
-            .and_then(|id| self.connections.get(&id))
-            .map(|connection| connection.session_id)
-            .ok_or_else(|| "the destination device is not connected".to_owned())?;
-        let transfer_id = if let Some(control) = self.control.as_ref() {
-            control.transfer_id
-        } else {
-            let transfer_id = rand::rng().random();
-            self.control = Some(ControlState {
-                active_peer: peer_id,
-                transfer_id,
-                acknowledged: false,
-                pressed_keys: HashSet::new(),
-                pending_inputs: Vec::new(),
-            });
-            self.snapshot.active_peer = Some(peer_id);
-            self.set_peer_status(peer_id, PeerStatus::SendingInput, None);
-            transfer_id
-        };
-        let edge = self
-            .settings
-            .peer(peer_id)
-            .map(|peer| peer.edge.opposite())
-            .unwrap_or_default();
-        self.send_control(
-            peer_id,
-            WireMessage::Enter {
-                session_id,
-                transfer_id,
-                edge,
-                position: 0.5,
-            },
-        );
-        Ok(())
     }
 
     fn begin_outgoing_file_transfer(

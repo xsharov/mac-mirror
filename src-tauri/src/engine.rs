@@ -111,9 +111,8 @@ pub(crate) enum EngineCommand {
     CancelFileTransfer(String, Sender<Result<(), String>>),
     OpenFileShelf(String, Sender<Result<(), String>>),
     AttachFileBridge(tauri::AppHandle, Sender<Result<(), String>>),
-    Release,
+    Release(Sender<()>),
     Shutdown,
-    ShutdownAndWait(Sender<()>),
 }
 
 #[derive(Clone)]
@@ -152,31 +151,30 @@ impl EngineHandle {
             .map_err(|_| "input engine did not respond".to_owned())
     }
 
-    pub(crate) fn send(&self, command: EngineCommand) -> Result<(), String> {
-        self.tx
-            .send(command)
-            .map_err(|_| "input engine stopped".to_owned())
+    pub fn shutdown_and_wait(&self) -> Result<(), String> {
+        self.shutdown_with_timeout(Duration::from_secs(10))
     }
 
-    pub fn shutdown_and_wait(&self) -> Result<(), String> {
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let wait = match self.tx.send(EngineCommand::ShutdownAndWait(reply_tx)) {
-            Ok(()) => reply_rx
-                .recv_timeout(Duration::from_secs(10))
-                .map_err(|_| "input engine did not stop".to_owned()),
-            Err(_) => Ok(()),
-        };
-        let worker = self
+    fn shutdown_with_timeout(&self, timeout: Duration) -> Result<(), String> {
+        let _ = self.tx.send(EngineCommand::Shutdown);
+        let mut slot = self
             .worker
             .lock()
-            .map_err(|_| "input engine thread lock is poisoned".to_owned())?
-            .take();
-        if let Some(worker) = worker {
+            .map_err(|_| "input engine thread lock is poisoned".to_owned())?;
+        let deadline = std::time::Instant::now() + timeout;
+        while slot.as_ref().is_some_and(|worker| !worker.is_finished()) {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err("input engine did not stop".to_owned());
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+        if let Some(worker) = slot.take() {
             worker
                 .join()
                 .map_err(|_| "input engine thread panicked".to_owned())?;
         }
-        wait
+        Ok(())
     }
 }
 
@@ -297,6 +295,7 @@ struct PendingConnection {
 struct ControlState {
     active_peer: DeviceId,
     transfer_id: TransferId,
+    requested_at: tokio::time::Instant,
     acknowledged: bool,
     pressed_keys: HashSet<u32>,
     pending_inputs: Vec<protocol::InputEvent>,
@@ -342,7 +341,6 @@ struct Engine {
         Option<tokio_mpsc::UnboundedSender<Queued<(SocketAddr, protocol::EncodedInputDatagram)>>>,
     network_tasks: Vec<tokio::task::AbortHandle>,
     monitor_tx: Sender<(String, u16)>,
-    shutdown_reply: Option<Sender<()>>,
     shutting_down: bool,
 }
 
@@ -357,6 +355,8 @@ include!("engine/shortcuts.rs");
 include!("engine/files.rs");
 
 include!("engine/io.rs");
+
+include!("engine/control.rs");
 
 include!("engine/transport.rs");
 

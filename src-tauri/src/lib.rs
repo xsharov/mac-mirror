@@ -184,8 +184,11 @@ fn update_settings(
 }
 
 #[tauri::command]
-fn release_capture(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.engine.send(engine::EngineCommand::Release)
+async fn release_capture(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.request(engine::EngineCommand::Release))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
