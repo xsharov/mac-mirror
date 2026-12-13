@@ -24,7 +24,7 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password
 test -x "$app/Contents/Resources/m1ddc"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$MAC_VERSION"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$identifier"
-lipo -verify_arch arm64 "$app/Contents/MacOS/mac-mirror"
+lipo "$app/Contents/MacOS/mac-mirror" -verify_arch arm64
 requirement="identifier \"$identifier\" and certificate leaf = H\"$identity\""
 codesign --force --keychain "$keychain" --sign "$identity" --timestamp=none --identifier "$identifier" \
   --requirements "=designated => $requirement" "$app"
