@@ -1,6 +1,5 @@
 @media (max-width: 965px) {
   :root { --pad: 14px; --gap: 12px; }
-  .topbar-actions { gap: 10px; }
   .view-tab { padding-inline: 12px; }
   .brand { font-size: 17px; }
   .brand-mark { width: 36px; height: 36px; }
@@ -40,6 +39,7 @@
   :root { --pad: 13px; --gap: 11px; --radius: 19px; --field-height: 32px; --heading-size: 16px; }
   .app-shell { grid-template-rows: 62px minmax(0, 1fr) 28px; }
   .devices-view { grid-template-rows: 72px minmax(0, 1fr); }
+  .approval-list { max-height: 48px; }
   .add-card, .add-card form { gap: 7px; }
   .add-card .button { min-height: 33px; }
   .field { gap: 3px; }

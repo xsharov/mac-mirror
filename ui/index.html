@@ -12,10 +12,13 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <button class="brand" type="button" data-view-home="devices" aria-label="Open devices">
-        <img class="brand-mark" src="./assets/mac-mirror.png" alt="">
-        <strong>Mac Mirror</strong>
-      </button>
+      <div class="brand-area">
+        <button class="brand" type="button" data-view-home="devices" aria-label="Open devices">
+          <img class="brand-mark" src="./assets/mac-mirror.png" alt="">
+          <strong>Mac Mirror</strong>
+        </button>
+        <div class="status-pill is-loading" id="servicePill" role="status"><span class="status-dot"></span><span id="servicePillText">Connecting</span></div>
+      </div>
 
       <nav class="view-tabs" aria-label="Workspace" role="tablist">
         <button class="view-tab is-active" id="devicesTab" type="button" role="tab" aria-controls="devicesView" aria-selected="true" data-view="devices">
@@ -33,11 +36,14 @@
       </nav>
 
       <div class="topbar-actions">
-        <div class="status-pill is-loading" id="servicePill" role="status"><span class="status-dot"></span><span id="servicePillText">Connecting</span></div>
         <button class="button button-secondary button-compact" id="releaseCaptureButton" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4L8 9M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
           Release input
         </button>
+        <a class="button button-secondary button-compact" id="donationButton" href="https://t.me/tribute/app?startapp=dOec" target="_blank" rel="noopener noreferrer" title="Support Mac Mirror on Tribute">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3.8 13A5.9 5.9 0 1 1 12 4.7 5.9 5.9 0 1 1 20.2 13Z"/></svg>
+          Donation
+        </a>
       </div>
     </header>
 

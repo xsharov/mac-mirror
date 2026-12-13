@@ -84,7 +84,7 @@ function fixture(role, phase) {
       case "add_peer":
         snapshot.pendingApprovals = [];
         return;
-      case "configure_sender": case "approve_connection": case "release_capture": return;
+      case "configure_sender": case "approve_connection": case "release_capture": case "open_donation": return;
       default: issues.push("Unexpected command " + name);
     }
   }}};
@@ -239,6 +239,12 @@ function fixture(role, phase) {
       check(find("#approvalCount").textContent === "16", "Missing pending approvals");
       fits(".topbar");
       fits("#overview");
+      const donation = find(".topbar-actions > :last-child");
+      check(donation.id === "donationButton" && donation.textContent.trim() === "Donation", "Missing rightmost Donation button");
+      check(donation.href === "https://t.me/tribute/app?startapp=dOec", "Wrong Tribute link");
+      check(!calls.some(({ name }) => name === "open_donation"), "Donation opened automatically");
+      await click("#donationButton");
+      check(calls.filter(({ name }) => name === "open_donation").length === 1, "Donation click did not open the system browser");
       check(!find("#devicesView :is([id^=audio], #senderQuickPanel)"), "Audio controls still in Devices");
       for (const address of document.querySelectorAll(".address-chip span")) {
         check(address.scrollWidth <= address.clientWidth, "Truncated IPv4 address");

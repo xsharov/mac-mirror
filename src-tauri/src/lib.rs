@@ -257,6 +257,50 @@ async fn toggle_monitor_input(monitor_id: String, first: u16, second: u16) -> Re
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn open_donation() -> Result<(), String> {
+    const URL: &str = "https://t.me/tribute/app?startapp=dOec";
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        use windows::core::{HSTRING, w};
+
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &HSTRING::from(URL),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as isize;
+        if code <= 32 {
+            return Err(format!(
+                "Could not open the donation page (Windows error {code})."
+            ));
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        let opener = "/usr/bin/open";
+        #[cfg(not(target_os = "macos"))]
+        let opener = "xdg-open";
+        let status = std::process::Command::new(opener)
+            .arg(URL)
+            .status()
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err(format!("Could not open the donation page ({status})."));
+        }
+    }
+    Ok(())
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -277,6 +321,7 @@ pub fn run() {
     let app = builder
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            open_donation,
             updates::check_app_update,
             updates::install_app_update,
             diagnostics::get_input_diagnostics,

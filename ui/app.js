@@ -535,6 +535,16 @@
     } catch (_) {}
   });
 
+  byId("donationButton").addEventListener("click", async (event) => {
+    if (!invoke) return;
+    event.preventDefault();
+    const link = event.currentTarget;
+    if (link.classList.contains("is-busy")) return;
+    try {
+      await action(link, () => call("open_donation"));
+    } catch (_) {}
+  });
+
   elements.localAddresses.addEventListener("click", async (event) => {
     const button = event.target.closest(".address-chip");
     if (!button) return;
