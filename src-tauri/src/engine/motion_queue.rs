@@ -116,6 +116,12 @@ impl MotionQueue {
                     .min(first.queued_at + clock::BURST_LIMIT)
             };
             if flush || deadline <= now {
+                if pace && first.time != 0 && deadline <= now {
+                    diagnostics::elapsed(
+                        super::Timing::MotionDeadlineLate,
+                        now.saturating_duration_since(deadline),
+                    );
+                }
                 return self.pop(now, flush);
             }
             tokio::select! {

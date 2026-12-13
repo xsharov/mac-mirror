@@ -4,6 +4,8 @@ const MAX_PENDING_INPUTS: usize = 256;
 impl ReceivingState {
     fn new(device_id: DeviceId, transfer_id: TransferId, return_handle: CaptureHandle) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            _activity: mac_activity::InputActivity::begin(),
             device_id,
             transfer_id,
             return_handle,
@@ -56,6 +58,8 @@ impl Engine {
         self.leave_receiving().await;
         let transfer_id = rand::rng().random();
         self.control = Some(ControlState {
+            #[cfg(target_os = "macos")]
+            _activity: mac_activity::InputActivity::begin(),
             active_peer: peer_id,
             transfer_id,
             requested_at: tokio::time::Instant::now(),

@@ -302,8 +302,22 @@ fn spawn_udp_receiver(
 ) -> tokio::task::AbortHandle {
     tokio::task::spawn_local(async move {
         let mut buffer = vec![0_u8; u16::MAX as usize];
+        #[cfg(target_os = "macos")]
+        let receiver = mac_udp::Receiver::new(&socket);
         loop {
-            let (length, address) = match socket.recv_from(&mut buffer).await {
+            #[cfg(target_os = "macos")]
+            let result = receiver
+                .recv(&mut buffer)
+                .await
+                .map(|(length, address, wait)| {
+                    if let Some(wait) = wait {
+                        diagnostics::elapsed(Timing::UdpKernelWait, wait);
+                    }
+                    (length, address)
+                });
+            #[cfg(not(target_os = "macos"))]
+            let result = socket.recv_from(&mut buffer).await;
+            let (length, address) = match result {
                 Ok(received) => received,
                 Err(error)
                     if matches!(
@@ -359,7 +373,10 @@ fn spawn_udp_sender(
             diagnostics::pending(Gauge::UdpSend, -1);
             diagnostics::elapsed(Timing::UdpSendQueue, queued.at.elapsed());
             let (address, datagram) = queued.value;
-            if let Err(error) = socket.send_to(datagram.as_ref(), address).await {
+            let start = std::time::Instant::now();
+            let result = socket.send_to(datagram.as_ref(), address).await;
+            diagnostics::elapsed(Timing::UdpSendCall, start.elapsed());
+            if let Err(error) = result {
                 diagnostics::count(Counter::UdpSendErrors);
                 log::warn!("input send failed: {error}");
             } else {
