@@ -45,7 +45,7 @@ jobs:
             name: windows
             bundle: nsis
             host: x86_64-pc-windows-msvc
-          - runner: macos-15
+          - runner: macos-26
             name: macos
             bundle: app
             host: aarch64-apple-darwin
