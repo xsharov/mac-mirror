@@ -1,4 +1,49 @@
-.transfer-section { grid-column: 1 / -1; gap: 8px; padding-block: calc(var(--pad) - 3px); }
+.transfer-section {
+  --bar-inset: 6px;
+  --bar-height: 36px;
+  --list-start: calc(var(--bar-inset) + var(--bar-height) + 7px);
+  --list-end: 9px;
+  grid-column: 1 / -1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.transfer-heading {
+  position: absolute;
+  z-index: 1;
+  inset: var(--bar-inset) var(--bar-inset) auto;
+  height: var(--bar-height);
+  padding-inline: max(11px, calc(var(--pad) - var(--bar-inset)));
+  border: 1px solid var(--line);
+  border-top-color: var(--rim);
+  border-radius: 999px;
+  background: var(--glass);
+  box-shadow: var(--shine), 0 3px 9px #00000014;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .transfer-heading {
+    background: linear-gradient(175deg, #ffffff1f, #ffffff08), color-mix(in srgb, var(--surface) 72%, transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(155%);
+    backdrop-filter: blur(16px) saturate(155%);
+  }
+}
+.transfer-list {
+  --fade: linear-gradient(to bottom,
+    transparent var(--bar-inset),
+    #0005 calc(var(--list-start) - 8px),
+    #000 calc(var(--list-start) + 3px),
+    #000 calc(100% - var(--list-end) - 4px),
+    transparent calc(100% - 5px));
+  height: 100%;
+  margin-inline: 8px;
+  padding: var(--list-start) calc(var(--pad) - 8px) var(--list-end);
+  scroll-padding-block: var(--list-start) var(--list-end);
+  scroll-snap-type: y proximity;
+  gap: 6px;
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+.transfer-list::-webkit-scrollbar-track { margin-block: var(--list-start) var(--list-end); }
 .transfer-empty-state { gap: 14px; text-align: left; min-height: 52px; }
 .transfer-empty-state img { width: 62px; filter: drop-shadow(0 6px 9px #0e124237); }
 .transfer-empty-state h3 { font-size: 14px; margin-bottom: 3px; }
@@ -9,8 +54,9 @@
   align-items: center;
 }
 .transfer-card {
+  scroll-snap-align: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto;
-  padding: 10px 12px;
+  padding: 6px 12px;
   gap: clamp(14px, 2.4vw, 32px);
 }
 .transfer-card-head { grid-template-columns: auto minmax(0, 1fr); gap: 10px; }

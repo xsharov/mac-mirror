@@ -46,7 +46,10 @@ function fixture(role, phase) {
     transfers: [{
       id: "drag", direction: "incoming", trigger: "dragDrop", destination: "/cache/" + "z".repeat(180),
       status: "completed", displayName: "Example", bytesDone: 10, totalBytes: 10
-    }, {
+    }, ...Array.from({ length: 5 }, (_, i) => ({
+      id: "history-" + i, direction: "incoming", trigger: "clipboard",
+      status: "completed", displayName: "Project " + i + ".blend", bytesDone: 42, totalBytes: 42
+    })), {
       id: "copy", direction: "outgoing", trigger: "clipboard", status: "preparing", displayName: "Preparing"
     }]
   };
@@ -127,8 +130,23 @@ function fixture(role, phase) {
       check(Math.abs(transfers.left - peers.left) <= 1 && Math.abs(transfers.right - add.right) <= 1,
         "Transfers must span both device columns");
       check(transfers.top >= Math.max(peers.bottom, add.bottom), "Transfers overlap device controls");
-      check(find("#transferList").clientHeight > 30, "Transfers collapsed");
+      const list = find("#transferList");
+      const heading = find(".transfer-heading");
+      const bar = heading.getBoundingClientRect();
+      const frame = list.getBoundingClientRect();
+      check(frame.top < bar.bottom && bar.bottom < frame.bottom, "Transfer list must scroll behind its header");
+      check(frame.bottom - bar.bottom > 50, "No room for a transfer below the header");
       fits("#transferList");
+      list.scrollTop = 0;
+      check(list.firstElementChild.getBoundingClientRect().top > bar.bottom, "Header covers the first transfer");
+      list.scrollTop = list.scrollHeight;
+      check(list.scrollTop > 0, "Transfer history did not scroll");
+      check(heading.getBoundingClientRect().top === bar.top, "Transfer header moved while scrolling");
+      const last = list.lastElementChild.getBoundingClientRect();
+      check(last.top > bar.bottom && last.bottom <= frame.bottom + 1, "Last transfer is clipped");
+      const hit = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2);
+      check(heading.contains(hit), "Scrolled content is above the transfer header");
+      list.scrollTop = 0;
     }
     async function checkAudio() {
       await click("#audioTab");

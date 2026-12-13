@@ -47,8 +47,9 @@
   .view-heading h1 { font-size: 22px; }
   .audio-panel { padding: 16px; }
   .peer-empty-state img { margin-bottom: 8px; }
-  .transfer-card { padding: 7px 10px; }
-  .transfer-section { gap: 7px; }
+  .transfer-card { padding: 5px 10px; }
+  .transfer-section { --bar-height: 32px; --bar-inset: 5px; --list-end: 7px; }
+  .transfer-list { gap: 4px; }
 }
 @media (max-height: 780px) {
   .approval-panel:not([hidden]) + .devices-grid {
@@ -89,7 +90,8 @@
     --rim: var(--muted);
     --line: var(--muted);
   }
-  .panel, .network-strip, .setup-card, .audio-panel, .audio-loading, .approval-panel,
+  .transfer-heading { background: var(--surface); }
+  .panel, .network-strip, .setup-card, .audio-panel, .audio-loading, .approval-panel, .transfer-heading,
   .view-tabs, .toast, .permission-guide, .confirm-dialog, dialog::backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
