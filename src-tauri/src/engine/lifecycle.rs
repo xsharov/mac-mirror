@@ -16,6 +16,8 @@ impl Engine {
             platform_error: None,
             clipboard_error: None,
             capture: None,
+            #[cfg(windows)]
+            capture_priority_attempts_left: 0,
             #[cfg(target_os = "macos")]
             capture_displays: Vec::new(),
             emulation: None,
@@ -100,11 +102,26 @@ impl Engine {
                 Ok(capture) => {
                     self.capture_handles.clear();
                     self.capture = Some(CaptureService::start(capture));
+                    #[cfg(windows)]
+                    {
+                        self.capture_priority_attempts_left = 5;
+                    }
                     self.snapshot.capture_ready = true;
                     capture_started = true;
                 }
                 Err(error) => {
                     self.platform_error = Some(format!("input capture unavailable: {error}"))
+                }
+            }
+        }
+        #[cfg(windows)]
+        if self.capture.is_some() && self.capture_priority_attempts_left > 0 {
+            if priority::configure_capture() {
+                self.capture_priority_attempts_left = 0;
+            } else {
+                self.capture_priority_attempts_left -= 1;
+                if self.capture_priority_attempts_left == 0 {
+                    diagnostics::event("input.capture_priority_unavailable", serde_json::json!({}));
                 }
             }
         }

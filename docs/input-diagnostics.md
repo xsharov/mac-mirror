@@ -17,12 +17,17 @@ The recorder uses a separate thread, a bounded event channel, atomic counters an
 | `queues` | Current pending capture, UDP-send, network and emulation events. Sustained growth indicates a consumer is not keeping up. |
 | `maxUs.captureQueue`, `udpSendQueue`, `networkQueue`, `emulationQueue` | Maximum local waiting time during the sample interval. These use local monotonic clocks; they do not estimate one-way network latency. |
 | `maxUs.runtimeLate` | Lateness of an independent 10 ms probe on the input runtime. A large value means the runtime was blocked or not scheduled. |
+| `maxUs.udpSendCall` | Time in the socket send operation, including waits for write readiness. |
+| `maxUs.udpKernelWait` | On a supported IPv4 Mac socket, time from the kernel receive timestamp to the application reading the datagram, using the local Mach clock. It includes time waiting in the socket queue. |
+| `maxUs.motionDeadlineLate` | Time the Mac input worker exceeded the scheduled dispatch deadline for the first motion in a paced batch. Deliberate smoothing and early flushes are excluded. |
 | `maxUs.emulationCall`, `pointerSample`, `pointerPost`, `displayRefresh` | Time spent applying input and in individual CoreGraphics operations. |
 | `maxUs.clipboard`, `fileBridge`, `commands`, `engineNetwork`, `engineCapture` | Input-engine handler duration, including awaited work. Compare with runtime lateness to distinguish a blocked runtime from an engine awaiting another service. |
 | `activeUs` | Handlers still active when the recorder sampled them, including handlers that never returned. Overlapping operations of one kind report the continuous busy interval beginning with the first call. |
 | `udpSequenceJumps`, `udpOutOfOrder` | Sequence jumps and backward/duplicate UDP sequence numbers. TCP and UDP share a sequence space, so jumps are **not a packet-loss count**. |
 
 Each session records version, platform, process ID and wall-clock start time. Event timestamps within a process use its monotonic uptime. Do not subtract timestamps from different machines as though their clocks were synchronized.
+
+The `input.priority` events report the Windows process class, relative thread priority and success of the HighQoS request for each input worker. On Mac they show the QoS of the engine and emulation threads. Compare `motionExcessDelay` with `udpKernelWait`, `networkQueue` and `motionDeadlineLate` to locate a stall. Each value is an independent maximum within the interval, so two maxima can describe different packets. The Windows runtime probe can also reflect OS timer granularity.
 
 ## Returning control after a display change
 

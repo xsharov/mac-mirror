@@ -12,6 +12,10 @@ use std::{
 use futures::StreamExt;
 mod admission;
 #[cfg(target_os = "macos")]
+mod mac_activity;
+#[cfg(target_os = "macos")]
+mod mac_udp;
+#[cfg(target_os = "macos")]
 mod macos_pointer;
 #[cfg(any(target_os = "macos", test))]
 mod motion_queue;
@@ -311,6 +315,8 @@ struct PendingConnection {
 }
 
 struct ControlState {
+    #[cfg(target_os = "macos")]
+    _activity: mac_activity::InputActivity,
     active_peer: DeviceId,
     transfer_id: TransferId,
     requested_at: tokio::time::Instant,
@@ -320,6 +326,8 @@ struct ControlState {
 }
 
 struct ReceivingState {
+    #[cfg(target_os = "macos")]
+    _activity: mac_activity::InputActivity,
     device_id: DeviceId,
     transfer_id: TransferId,
     return_handle: CaptureHandle,
@@ -340,6 +348,8 @@ struct Engine {
     platform_error: Option<String>,
     clipboard_error: Option<String>,
     capture: Option<CaptureService>,
+    #[cfg(windows)]
+    capture_priority_attempts_left: u8,
     #[cfg(target_os = "macos")]
     capture_displays: Vec<pointer_motion::Bounds>,
     emulation: Option<EmulationService>,

@@ -39,6 +39,9 @@ metrics!(Counter,
 );
 metrics!(Timing,
     CaptureQueue => "captureQueue", UdpSendQueue => "udpSendQueue",
+    UdpSendCall => "udpSendCall",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    UdpKernelWait => "udpKernelWait",
     NetworkQueue => "networkQueue", EmulationQueue => "emulationQueue",
     MotionSourceGap => "motionSourceGap", MotionArrivalGap => "motionArrivalGap",
     MotionExcessDelay => "motionExcessDelay",
@@ -46,6 +49,8 @@ metrics!(Timing,
     MotionPostGap => "motionPostGap",
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     MotionPlayout => "motionPlayout",
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    MotionDeadlineLate => "motionDeadlineLate",
     RuntimeLate => "runtimeLate", EngineNetwork => "engineNetwork",
     EngineCapture => "engineCapture", Commands => "commands",
     Clipboard => "clipboard", FileBridge => "fileBridge",

@@ -90,6 +90,7 @@ impl MediaKeys {
         let worker = thread::Builder::new()
             .name("mac-mirror-playback".into())
             .spawn(move || {
+                super::priority::configure_listener();
                 let mut message = MSG::default();
                 let _ = unsafe { PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE) };
                 LISTENER.replace(Some(Listener { tx, pressed: 0 }));
