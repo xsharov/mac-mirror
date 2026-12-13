@@ -1,12 +1,11 @@
-.devices-grid, .devices-primary, .devices-rail {
+.devices-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(315px, 35%, 420px);
+  grid-template-rows: minmax(0, 1.8fr) minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
   gap: var(--gap);
 }
-.devices-grid { grid-template-columns: minmax(0, 1fr) clamp(315px, 35%, 420px); }
-.devices-primary, .devices-rail { grid-template-rows: minmax(0, 1.8fr) minmax(0, 1fr); }
-.devices-rail { overflow-y: auto; grid-template-rows: minmax(max-content, 1.8fr) minmax(max-content, 1fr); }
 .device-panel, .transfer-section {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -18,7 +17,7 @@
   align-items: center;
   gap: 9px;
 }
-.panel-heading svg, #addPeerTitle svg, .quick-audio-heading svg { width: 21px; color: var(--accent); }
+.panel-heading svg, #addPeerTitle svg { width: 21px; color: var(--accent); }
 .front-screen { fill: var(--surface); }
 .panel-heading p, .transfer-summary { font-size: 12px; color: var(--muted); }
 .peer-list, .transfer-list, .approval-list {
@@ -116,7 +115,7 @@
   min-width: 0;
   gap: clamp(9px, 1.45vh, 15px);
 }
-.add-card { grid-template-rows: auto 1fr; }
+.add-card { grid-template-rows: auto 1fr; overflow-y: auto; }
 .add-card form { align-items: center; }
 .add-card .button { align-self: end; min-height: 38px; font-size: 14px; }
 .add-card .button svg { width: 18px; stroke-width: 2.2; }

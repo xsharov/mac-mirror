@@ -1,5 +1,5 @@
-.transfer-section { gap: 8px; padding-block: calc(var(--pad) - 3px); }
-.transfer-empty-state { gap: 14px; text-align: left; }
+.transfer-section { grid-column: 1 / -1; gap: 8px; padding-block: calc(var(--pad) - 3px); }
+.transfer-empty-state { gap: 14px; text-align: left; min-height: 52px; }
 .transfer-empty-state img { width: 62px; filter: drop-shadow(0 6px 9px #0e124237); }
 .transfer-empty-state h3 { font-size: 14px; margin-bottom: 3px; }
 .transfer-empty-state p { font-size: 12px; }
@@ -8,10 +8,14 @@
   gap: 7px;
   align-items: center;
 }
-.transfer-card { grid-template-columns: minmax(0, 1fr); padding: 9px 12px; gap: 5px; }
-.transfer-card-head { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; }
+.transfer-card {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto;
+  padding: 10px 12px;
+  gap: clamp(14px, 2.4vw, 32px);
+}
+.transfer-card-head { grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
 .transfer-direction { font-size: 19px; }
-.transfer-identity { min-width: 0; }
+.transfer-identity, .transfer-card-head, .transfer-progress-block { min-width: 0; }
 .transfer-identity h3, .transfer-identity span, .transfer-meta span, .transfer-meta strong {
   display: block;
   overflow: hidden;
@@ -19,9 +23,9 @@
   white-space: nowrap;
 }
 .transfer-identity span, .transfer-meta { font-size: 11px; color: var(--muted); }
-.transfer-meta { grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto; }
+.transfer-meta { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); margin-bottom: 6px; }
 .transfer-meta strong { color: var(--muted-strong); }
-.transfer-meta .button { min-height: 26px; padding-block: 3px; }
+.transfer-actions { display: flex; align-items: center; justify-content: end; gap: var(--gap); }
 .transfer-progress {
   overflow: hidden;
   height: 5px;

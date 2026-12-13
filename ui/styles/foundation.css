@@ -128,7 +128,7 @@ button, select, input, .edge-options span, .switch span {
 }
 
 .network-strip, .panel { position: relative; }
-.network-strip::before, .panel::before {
+.network-strip::before, .panel:not(.add-card)::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -142,7 +142,7 @@ button, select, input, .edge-options span, .switch span {
 }
 
 .panel, .setup-card, .audio-panel { padding: var(--pad); }
-.panel-heading, .view-heading, .card-heading, .quick-audio-heading, .audio-panel-heading {
+.panel-heading, .view-heading, .card-heading, .audio-panel-heading {
   display: flex;
   align-items: center;
   min-width: 0;

@@ -55,14 +55,18 @@
               <h3>${escapeHtml(transfer.displayName)}</h3>
               <span>${escapeHtml(direction)} ${escapeHtml(transfer.peerName)} · ${transfer.itemCount} ${transfer.itemCount === 1 ? "item" : "items"} · ${escapeHtml(humanize(transfer.trigger))}</span>
             </div>
+          </div>
+          <div class="transfer-progress-block">
+            <div class="transfer-meta">
+              <span title="${escapeHtml(transfer.currentPath || detail)}">${escapeHtml(transfer.currentPath || detail)}</span>
+              <strong title="${escapeHtml(detail)}">${escapeHtml(summary)}</strong>
+            </div>
+            <div class="transfer-progress${indeterminate ? " is-indeterminate" : ""}" role="progressbar" aria-label="${escapeHtml(transfer.displayName)}" aria-valuemin="0" aria-valuemax="100" ${indeterminate ? "" : `aria-valuenow="${Math.round(percentage)}"`}>
+              <span${indeterminate ? "" : ` style="width:${percentage}%"`}></span>
+            </div>
+          </div>
+          <div class="transfer-actions">
             <span class="connection-state state-${status}">${escapeHtml(humanize(status))}</span>
-          </div>
-          <div class="transfer-progress${indeterminate ? " is-indeterminate" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${indeterminate ? "" : `aria-valuenow="${Math.round(percentage)}"`}>
-            <span${indeterminate ? "" : ` style="width:${percentage}%"`}></span>
-          </div>
-          <div class="transfer-meta">
-            <span title="${escapeHtml(transfer.currentPath || detail)}">${escapeHtml(transfer.currentPath || detail)}</span>
-            <strong title="${escapeHtml(detail)}">${escapeHtml(summary)}</strong>
             ${canOpenShelf ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="open-shelf" data-id="${escapeHtml(transfer.id)}">Open files</button>` : ""}
             ${active ? `<button class="button button-secondary button-compact" type="button" data-transfer-action="cancel" data-id="${escapeHtml(transfer.id)}">Cancel</button>` : ""}
           </div>

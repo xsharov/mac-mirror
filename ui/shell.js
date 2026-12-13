@@ -66,10 +66,6 @@
     });
   }
 
-  for (const opener of document.querySelectorAll("[data-view-open]")) {
-    opener.addEventListener("click", () => selectView(opener.dataset.viewOpen));
-  }
-
   home?.addEventListener("click", () => selectView(home.dataset.viewHome));
   let initial = "devices";
   try {

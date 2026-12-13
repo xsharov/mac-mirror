@@ -1,35 +1,20 @@
-.quick-audio {
+.audio-control-grid {
   display: grid;
-  align-content: space-between;
-  gap: 5px;
-  min-width: 0;
-  padding-block: calc(var(--pad) - 3px);
+  grid-template-columns: minmax(0, 1fr) minmax(390px, 1.3fr);
+  gap: var(--gap);
 }
-.quick-audio-heading { gap: 9px; }
-.quick-audio-heading .card-icon { width: auto; height: auto; box-shadow: none; background: none; }
-.quick-audio-heading .mini-status { margin-left: auto; }
-.quick-audio-source, .audio-control-label {
+.audio-control-label, .audio-volume-row {
   display: flex;
-  gap: 8px;
   align-items: center;
   justify-content: space-between;
-  color: var(--muted);
-  font-size: 12px;
+  gap: 10px;
 }
-.quick-audio-source strong, .audio-control-label output { color: var(--muted-strong); font-weight: 500; }
-.quick-audio-source strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.quick-audio-actions { display: flex; align-items: center; gap: 7px; }
-.quick-audio-actions .button { min-width: 61px; }
-.quick-audio-actions .button-ghost { margin-left: auto; padding-inline: 8px 0; gap: 3px; }
-.quick-audio .button svg { width: 13px; }
-.quick-audio-volume { min-width: 0; }
-.audio-control-label output { font-variant-numeric: tabular-nums; }
+.audio-control-label output { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); }
+.audio-volume-row { height: 38px; margin-top: 10px; color: var(--muted); }
+.audio-volume-row svg { width: 20px; }
 .audio-volume {
   display: block;
+  min-width: 0;
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
@@ -53,7 +38,6 @@
   background: white;
   box-shadow: 0 1px 5px #03173c88;
 }
-#senderQuickDestination { color: var(--muted-strong); overflow-wrap: anywhere; }
 .audio-view { max-width: 920px; margin: auto; }
 .audio-role-badge { border: 1px solid var(--line); padding: 7px 14px; font-size: 12px; }
 .audio-loading, .audio-panel {
@@ -78,9 +62,9 @@
   grid-template-columns: minmax(0, 1fr) 120px;
   gap: 12px;
 }
-.audio-receiver-form-grid { grid-template-columns: 150px 150px; }
-.audio-form-note { align-self: end; padding-block: 9px; font-size: 12px; color: var(--muted); }
-.audio-form-note strong { color: var(--text); }
+.audio-receiver-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.audio-receiver-panel .audio-actions .button { min-width: 85px; }
+.audio-receiver-panel .audio-error { margin: 0 0 var(--gap); }
 .audio-input-unit { position: relative; }
 .audio-input-unit input[type="number"] { padding-right: 38px; }
 .audio-input-unit > span {
@@ -125,7 +109,7 @@
   gap: 10px;
   margin-top: 10px;
 }
-.audio-media-buttons .button { min-height: 38px; }
+.audio-media-buttons .button { min-height: 38px; padding-inline: 8px; }
 .audio-trusted, .audio-error, .audio-details { margin-top: var(--gap); }
 .audio-trusted-list { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0; }
 .audio-trusted-peer, .audio-forget-button {
@@ -146,6 +130,7 @@
 @media (max-height: 730px) {
   .audio-panel { padding: 18px; }
   .audio-panel-heading { margin-bottom: 10px; }
+  .audio-control-grid { gap: 10px; }
   .audio-trusted, .audio-details { margin-top: 10px; }
   .audio-panel > form { padding-block: 10px; }
   .audio-stats > div { padding: 8px; }

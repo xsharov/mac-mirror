@@ -27,6 +27,9 @@ function fixture(role, phase) {
   let failRequest = true;
   let failInitial = phase === "escape";
   let delayedRead;
+  const receiver = {
+    status: "receiving", activePeer: "192.0.2.77", port: 49151, bufferMilliseconds: 120, volumePercent: 70
+  };
   const snapshot = {
     recoveryNotice: !phase && role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
@@ -66,7 +69,17 @@ function fixture(role, phase) {
       case "install_app_update": return;
       case "list_monitors": return [{ id: "screen", name: "Studio monitor", currentInput: 15 }];
       case "get_audio_role": return role;
-      case "get_receiver_snapshot": return { status: "listening", port: 49151, bufferMilliseconds: 120 };
+      case "get_receiver_snapshot": return { ...receiver };
+      case "stop_receiver":
+        receiver.status = "stopped";
+        receiver.activePeer = null;
+        return;
+      case "start_receiver":
+        Object.assign(receiver, args, { status: "listening" });
+        return;
+      case "set_receiver_volume":
+        receiver.volumePercent = args.volumePercent;
+        return;
       case "get_sender_snapshot": return { status: "stopped" };
       case "add_peer":
         snapshot.pendingApprovals = [];
@@ -97,6 +110,49 @@ function fixture(role, phase) {
       reachable(selector);
       find(selector).click();
       await settle();
+    }
+    function checkTransfers() {
+      const peers = find(".device-panel").getBoundingClientRect();
+      const add = find("#addCard").getBoundingClientRect();
+      const transfers = find("#transfers").getBoundingClientRect();
+      check(Math.abs(transfers.left - peers.left) <= 1 && Math.abs(transfers.right - add.right) <= 1,
+        "Transfers must span both device columns");
+      check(transfers.top >= Math.max(peers.bottom, add.bottom), "Transfers overlap device controls");
+      check(find("#transferList").clientHeight > 30, "Transfers collapsed");
+      fits("#transferList");
+    }
+    async function checkAudio() {
+      await click("#audioTab");
+      const receiving = role === "receiver";
+      check(find("#audioSenderPanel").hidden === receiving, "Wrong sender visibility");
+      check(find("#audioReceiverPanel").hidden === !receiving, "Wrong receiver visibility");
+      if (!receiving) {
+        reachable("#audioSenderStart");
+        return;
+      }
+      fits("#audioReceiverPanel");
+      for (const id of ["audioReceiverStatus", "audioActivePeer", "audioReceiverPort", "audioVolume"]) {
+        reachable("#audioReceiverPanel #" + id);
+      }
+      check(find("#audioActivePeer").textContent.includes(receiver.activePeer), "Missing active audio source");
+      const volume = find("#audioVolume");
+      check(volume.value === "70", "Wrong initial receiver volume");
+      volume.value = "43";
+      volume.dispatchEvent(new Event("input"));
+      check(find("#audioVolumeValue").textContent === "43%", "Volume readout did not follow slider");
+      volume.dispatchEvent(new Event("change"));
+      await settle();
+      check(receiver.volumePercent === 43, "Receiver volume not applied");
+      await click("#audioReceiverPanel #audioReceiverStop");
+      check(receiver.status === "stopped", "Receiver did not stop");
+      const port = find("#audioReceiverPort");
+      const buffer = find("#audioReceiverBuffer");
+      check(!port.disabled && !buffer.disabled, "Receiver settings still locked after stop");
+      port.value = "49152";
+      buffer.value = "150";
+      await click("#audioReceiverPanel #audioReceiverStart");
+      check(receiver.status === "listening" && receiver.port === 49152 && receiver.bufferMilliseconds === 150,
+        "Receiver did not start with the selected port and buffer");
     }
     async function checkGuide() {
       const guide = find("#permissionGuide");
@@ -183,8 +239,7 @@ function fixture(role, phase) {
       check(find("#approvalCount").textContent === "16", "Missing pending approvals");
       fits(".topbar");
       fits("#overview");
-      check(find("#senderQuickPanel").hidden === (role !== "sender"), "Wrong audio stream shortcut");
-      check(find("#audioQuickPanel").hidden === (role !== "receiver"), "Wrong receiver shortcut");
+      check(!find("#devicesView :is([id^=audio], #senderQuickPanel)"), "Audio controls still in Devices");
       for (const address of document.querySelectorAll(".address-chip span")) {
         check(address.scrollWidth <= address.clientWidth, "Truncated IPv4 address");
       }
@@ -192,12 +247,10 @@ function fixture(role, phase) {
       check(copied === "192.168.100.215:4242", "Copy did not include the preferred address and port");
       check(!find("#approvalList remote"), "Device names must be plain text");
       fits("#approvalList");
-      check(find("#transferList").clientHeight > 30, "Transfers collapsed");
-      fits("#transferList");
+      checkTransfers();
       reachable('[data-transfer-action="open-shelf"]');
       reachable('[data-transfer-action="cancel"]');
       reachable('#addPeerForm button[type="submit"]');
-      if (role === "receiver") reachable("#audioReceiverStop");
       check(find(".is-indeterminate span").getBoundingClientRect().width > 0, "Empty progress indicator");
       reachable('[data-approval-action="approve"]');
       find('[data-approval-action="approve"]').click();
@@ -210,9 +263,9 @@ function fixture(role, phase) {
       const peer = calls.find(({name}) => name === "add_peer")?.args.request;
       check(peer?.edge === "top" && peer.address === "192.0.2.22:4242", "Incorrect device or edge");
       check(find('.edge-options input:checked').value === "right", "Default edge was not restored");
-      check(find(".devices-rail").scrollHeight <= find(".devices-rail").clientHeight + 1, "Quick controls need scrolling without pending approvals");
-      find("#audioTab").click();
-      reachable(role === "receiver" ? "#audioReceiverPort" : "#audioSenderStart");
+      checkTransfers();
+      check(find("#addCard").scrollHeight <= find("#addCard").clientHeight + 1, "Add device needs scrolling without pending approvals");
+      await checkAudio();
       find("#settingsTab").click();
       fits(".setup-grid");
       for (const item of document.querySelectorAll(".setup-card:not([hidden])")) {

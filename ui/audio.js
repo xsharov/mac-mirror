@@ -6,9 +6,6 @@
   const elements = {
     loading: byId("audioLoading"),
     roleBadge: byId("audioRoleBadge"),
-    senderQuickPanel: byId("senderQuickPanel"),
-    senderQuickStatus: byId("senderQuickStatus"),
-    senderQuickDestination: byId("senderQuickDestination"),
     senderPanel: byId("audioSenderPanel"),
     senderForm: byId("audioSenderForm"),
     senderHost: byId("audioSenderHost"),
@@ -19,7 +16,6 @@
     senderDestination: byId("audioSenderDestination"),
     senderPackets: byId("audioSenderPackets"),
     senderError: byId("audioSenderError"),
-    quickPanel: byId("audioQuickPanel"),
     receiverPanel: byId("audioReceiverPanel"),
     receiverForm: byId("audioReceiverForm"),
     receiverPort: byId("audioReceiverPort"),
@@ -27,7 +23,6 @@
     receiverStart: byId("audioReceiverStart"),
     receiverStop: byId("audioReceiverStop"),
     receiverStatus: byId("audioReceiverStatus"),
-    receiverState: byId("audioReceiverState"),
     activePeer: byId("audioActivePeer"),
     pendingPeer: byId("audioPendingPeer"),
     pendingPeerIp: byId("audioPendingPeerIp"),
@@ -175,10 +170,6 @@
     const status = String(snapshot.status || "stopped").toLowerCase();
     const running = status === "capturing";
     setStatus(elements.senderStatus, status);
-    setStatus(elements.senderQuickStatus, status);
-    elements.senderQuickDestination.textContent = running && snapshot.destination
-      ? `Sending system audio to ${snapshot.destination}`
-      : "Play this Mac’s system audio on your Windows computer.";
     elements.senderDestination.textContent = snapshot.destination || "Not connected";
     elements.senderPackets.textContent = count(snapshot.sentPackets);
     elements.senderHost.disabled = running;
@@ -234,8 +225,7 @@
       store(storageKeys.receiverBuffer, bufferMilliseconds);
     }
     setStatus(elements.receiverStatus, status);
-    elements.receiverState.textContent = statusLabel(status);
-    elements.activePeer.textContent = snapshot.activePeer || "Waiting for stream";
+    elements.activePeer.textContent = snapshot.activePeer || (running ? "Waiting for stream" : "No active stream");
     elements.receiverPort.disabled = running;
     elements.receiverBuffer.disabled = running;
     elements.receiverStart.disabled = running;
@@ -383,9 +373,8 @@
       if (role !== "sender" && role !== "receiver") throw new Error(`Unsupported audio role: ${role}`);
       state.role = role;
       elements.loading.hidden = true;
-      elements.senderQuickPanel.hidden = elements.senderPanel.hidden = role !== "sender";
+      elements.senderPanel.hidden = role !== "sender";
       elements.receiverPanel.hidden = role !== "receiver";
-      elements.quickPanel.toggleAttribute("hidden", role !== "receiver");
       elements.roleBadge.textContent = role === "sender" ? "macOS · Sender" : "Windows · Receiver";
       if (role === "sender") {
         await call("configure_sender", {

@@ -27,7 +27,6 @@
   :root { --field-height: 34px; }
   .add-card, .add-card form { gap: 8px; }
   .add-card .button { min-height: 36px; }
-  .quick-audio { gap: 4px; }
 }
 @media (max-height: 775px) {
   .settings-card { padding-block: 13px; }
@@ -45,17 +44,20 @@
   .add-card .button { min-height: 33px; }
   .field { gap: 3px; }
   .add-edge-field legend { margin-bottom: 3px; }
-  .quick-audio { gap: 3px; }
-  .quick-audio-actions .button { min-height: 29px; }
   .view-heading h1 { font-size: 22px; }
   .audio-panel { padding: 16px; }
   .peer-empty-state img { margin-bottom: 8px; }
   .transfer-card { padding: 7px 10px; }
   .transfer-section { gap: 7px; }
-  .transfer-meta .button { min-height: 23px; }
 }
-.devices-view:has(.approval-panel:not([hidden])) .devices-primary {
-  grid-template-rows: minmax(0, 1fr) minmax(160px, .7fr);
+@media (max-height: 780px) {
+  .approval-panel:not([hidden]) + .devices-grid {
+    grid-template-rows: minmax(0, 1fr) clamp(116px, 19vh, 145px);
+  }
+  .approval-panel:not([hidden]) + .devices-grid .add-card form {
+    grid-template-columns: 1.1fr 1fr;
+  }
+  .add-edge-field, .add-card .button { grid-column: 1 / -1; }
 }
 .devices-view:has(.approval-panel:not([hidden])) .peer-empty-state { min-height: 72px; padding: 0; }
 .devices-view:has(.approval-panel:not([hidden])) .peer-empty-state img { display: none; }

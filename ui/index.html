@@ -66,82 +66,50 @@
         </section>
 
         <div class="devices-grid">
-          <div class="devices-primary">
-            <section class="panel device-panel" aria-labelledby="peersTitle">
-              <div class="panel-heading">
-                <h1 id="peersTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="17" height="12" rx="2"/><path d="M7 20h6m-3-4v4"/><rect x="15" y="10" width="7" height="11" rx="1.5" class="front-screen"/></svg>Devices</h1>
-                <p>Move past a screen edge to switch devices.</p>
+          <section class="panel device-panel" aria-labelledby="peersTitle">
+            <div class="panel-heading">
+              <h1 id="peersTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="17" height="12" rx="2"/><path d="M7 20h6m-3-4v4"/><rect x="15" y="10" width="7" height="11" rx="1.5" class="front-screen"/></svg>Devices</h1>
+              <p>Move past a screen edge to switch devices.</p>
+            </div>
+            <div class="peer-list" id="peerList" aria-live="polite">
+              <div class="empty-state peer-empty-state">
+                <img src="./assets/link.svg" alt="">
+                <h3>No devices yet</h3>
+                <p>Add another computer using its local IP address.</p>
               </div>
-              <div class="peer-list" id="peerList" aria-live="polite">
-                <div class="empty-state peer-empty-state">
-                  <img src="./assets/link.svg" alt="">
-                  <h3>No devices yet</h3>
-                  <p>Add another computer using its local IP address.</p>
+            </div>
+          </section>
+
+          <section class="panel add-card" id="addCard" aria-labelledby="addPeerTitle">
+            <h2 id="addPeerTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v9M7.5 12h9"/></svg>Add device</h2>
+            <form id="addPeerForm">
+              <label class="field add-address-field"><span>IPv4 address and port</span><input id="peerAddress" name="address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.42:4242" required></label>
+              <label class="field"><span>Device name <em>Optional</em></span><input id="peerName" name="name" type="text" autocomplete="off" placeholder="Studio Mac"></label>
+              <fieldset class="add-edge-field">
+                <legend>Screen edge</legend>
+                <div class="edge-options">
+                  <label><input type="radio" name="edge" value="left"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(180 8 8)"/></svg>Left</span></label>
+                  <label><input type="radio" name="edge" value="right" checked><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(0 8 8)"/></svg>Right</span></label>
+                  <label><input type="radio" name="edge" value="top"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(-90 8 8)"/></svg>Top</span></label>
+                  <label><input type="radio" name="edge" value="bottom"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(90 8 8)"/></svg>Bottom</span></label>
                 </div>
-              </div>
-            </section>
+              </fieldset>
+              <button class="button button-primary button-full" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg>Add device</button>
+            </form>
+          </section>
 
-            <section class="panel transfer-section" id="transfers" aria-labelledby="transfersTitle">
-              <div class="panel-heading transfer-heading">
-                <h2 id="transfersTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m-5 5 5-5 5 5m5-5v16m5-5-5 5-5-5"/></svg>Transfers</h2>
-                <span class="transfer-summary" id="transferSummary">No active transfers</span>
+          <section class="panel transfer-section" id="transfers" aria-labelledby="transfersTitle">
+            <div class="panel-heading transfer-heading">
+              <h2 id="transfersTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m-5 5 5-5 5 5m5-5v16m5-5-5 5-5-5"/></svg>Transfers</h2>
+              <span class="transfer-summary" id="transferSummary">No active transfers</span>
+            </div>
+            <div class="transfer-list" id="transferList" aria-live="polite">
+              <div class="empty-state transfer-empty-state">
+                <img src="./assets/folder.svg" alt="">
+                <div><h3>No transfers yet</h3><p>File and folder progress will appear here.</p></div>
               </div>
-              <div class="transfer-list" id="transferList" aria-live="polite">
-                <div class="empty-state transfer-empty-state">
-                  <img src="./assets/folder.svg" alt="">
-                  <div><h3>No transfers yet</h3><p>File and folder progress will appear here.</p></div>
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <aside class="devices-rail">
-            <section class="panel add-card" id="addCard" aria-labelledby="addPeerTitle">
-              <h2 id="addPeerTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v9M7.5 12h9"/></svg>Add device</h2>
-              <form id="addPeerForm">
-                <label class="field add-address-field"><span>IPv4 address and port</span><input id="peerAddress" name="address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.42:4242" required></label>
-                <label class="field"><span>Device name <em>Optional</em></span><input id="peerName" name="name" type="text" autocomplete="off" placeholder="Studio Mac"></label>
-                <fieldset class="add-edge-field">
-                  <legend>Screen edge</legend>
-                  <div class="edge-options">
-                    <label><input type="radio" name="edge" value="left"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(180 8 8)"/></svg>Left</span></label>
-                    <label><input type="radio" name="edge" value="right" checked><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(0 8 8)"/></svg>Right</span></label>
-                    <label><input type="radio" name="edge" value="top"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(-90 8 8)"/></svg>Top</span></label>
-                    <label><input type="radio" name="edge" value="bottom"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(90 8 8)"/></svg>Bottom</span></label>
-                  </div>
-                </fieldset>
-                <button class="button button-primary button-full" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg>Add device</button>
-              </form>
-            </section>
-
-            <section class="panel quick-audio" id="audioQuickPanel" aria-labelledby="audioQuickTitle" hidden>
-              <div class="quick-audio-heading">
-                <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8v8m4-11v14m4-9v4m4-7v10m4-6v2"/></svg></span>
-                <h2 id="audioQuickTitle">Audio receiver</h2>
-                <span class="mini-status audio-state" id="audioReceiverStatus">Stopped</span>
-              </div>
-              <div class="quick-audio-source"><span>Source</span><strong id="audioActivePeer">Waiting for stream</strong></div>
-              <div class="quick-audio-volume">
-                <div class="audio-control-label"><span>Output volume</span><output id="audioVolumeValue" for="audioVolume">100%</output></div>
-                <input class="audio-volume" id="audioVolume" aria-label="Output volume" type="range" min="0" max="100" step="1" value="100">
-              </div>
-              <div class="quick-audio-actions">
-                <button class="button button-primary button-compact" id="audioReceiverStart" type="submit" form="audioReceiverForm">Start</button>
-                <button class="button button-secondary button-compact" id="audioReceiverStop" type="button">Stop</button>
-                <button class="button button-ghost button-compact" type="button" data-view-open="audio">Audio settings <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
-              </div>
-              <p class="audio-error" id="audioReceiverError" role="alert" hidden></p>
-            </section>
-            <section class="panel quick-audio" id="senderQuickPanel" aria-labelledby="senderQuickTitle" hidden>
-              <div class="quick-audio-heading">
-                <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6m2.8-8.7a8 8 0 0 1 0 11.4"/></svg></span>
-                <h2 id="senderQuickTitle">Audio stream</h2>
-                <span class="mini-status audio-state" id="senderQuickStatus">Stopped</span>
-              </div>
-              <p id="senderQuickDestination"></p>
-              <button class="button button-secondary" type="button" data-view-open="audio">Audio settings <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
-            </section>
-          </aside>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -175,20 +143,36 @@
         <article class="audio-panel audio-receiver-panel" id="audioReceiverPanel" aria-labelledby="audioReceiverTitle" hidden>
           <div class="audio-panel-heading">
             <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8v8m4-11v14m4-9v4m4-7v10m4-6v2"/></svg></span>
-            <div><h2 id="audioReceiverTitle">Receiver configuration</h2><p>Connection details, trusted Macs, and media controls.</p></div>
+            <div><h2 id="audioReceiverTitle">Audio receiver</h2><p>Source · <span id="audioActivePeer">Waiting for stream</span></p></div>
+            <span class="mini-status audio-state" id="audioReceiverStatus">Stopped</span>
           </div>
           <form id="audioReceiverForm">
             <div class="audio-form-grid audio-receiver-form-grid">
               <label class="field audio-port-field"><span>UDP port</span><input id="audioReceiverPort" type="number" inputmode="numeric" min="1" max="65535" required></label>
               <label class="field audio-buffer-field"><span>Buffer</span><div class="audio-input-unit"><input id="audioReceiverBuffer" type="number" inputmode="numeric" min="20" max="500" step="5" required><span>ms</span></div></label>
             </div>
-            <span class="audio-form-note">Next start · <strong id="audioReceiverState">Stopped</strong></span>
+            <div class="audio-actions">
+              <button class="button button-primary" id="audioReceiverStart" type="submit">Start</button>
+              <button class="button button-secondary" id="audioReceiverStop" type="button">Stop</button>
+            </div>
           </form>
+          <p class="audio-error" id="audioReceiverError" role="alert" hidden></p>
           <div class="audio-peer-request" id="audioPendingPeer" hidden>
             <div><span>New Mac wants to stream</span><strong id="audioPendingPeerIp"></strong></div>
             <div class="audio-actions audio-peer-actions"><button class="button button-primary button-compact" id="audioApprovePeer" type="button">Allow</button><button class="button button-secondary button-compact" id="audioDenyPeer" type="button">Deny</button></div>
           </div>
-          <div class="audio-control-grid is-media-only">
+          <div class="audio-control-grid">
+            <div class="audio-control-block audio-output">
+              <div class="audio-control-label">
+                <label class="audio-control-title" for="audioVolume">Output volume</label>
+                <output id="audioVolumeValue" for="audioVolume">100%</output>
+              </div>
+              <div class="audio-volume-row">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6"/></svg>
+                <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6m2.8-8.7a8 8 0 0 1 0 11.4"/></svg>
+              </div>
+            </div>
             <div class="audio-control-block">
               <span class="audio-control-title">Media controls</span>
               <div class="audio-media-buttons">
