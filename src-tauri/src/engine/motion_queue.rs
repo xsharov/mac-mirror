@@ -1,63 +1,165 @@
 use input_event::{Event, PointerEvent::Motion};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use super::{Counter, EmulationHandle, EmulationRequest, Gauge, diagnostics, tokio_mpsc};
 
+#[path = "motion_clock.rs"]
+mod clock;
+use clock::MotionClock;
+
 const MAX_BATCH: usize = 16;
+const MAX_PENDING: usize = 96;
+const POST_INTERVAL: Duration = Duration::from_millis(2);
+
+struct Move {
+    time: u32,
+    dx: f64,
+    dy: f64,
+    handle: EmulationHandle,
+    queued_at: Instant,
+    due: Instant,
+}
 
 pub(super) struct MotionQueue {
     rx: tokio_mpsc::UnboundedReceiver<EmulationRequest>,
+    clock: MotionClock,
+    moves: VecDeque<Move>,
     pending: Option<EmulationRequest>,
+    last_post: Option<Instant>,
+    path: Vec<(f64, f64)>,
 }
 
 impl MotionQueue {
     pub(super) fn new(rx: tokio_mpsc::UnboundedReceiver<EmulationRequest>) -> Self {
-        Self { rx, pending: None }
-    }
-
-    pub(super) async fn recv(&mut self) -> Option<EmulationRequest> {
-        if self.pending.is_some() {
-            return self.pending.take();
+        Self {
+            rx,
+            clock: MotionClock::default(),
+            moves: VecDeque::with_capacity(MAX_PENDING),
+            pending: None,
+            last_post: None,
+            path: Vec::with_capacity(MAX_BATCH),
         }
-        self.rx.recv().await
     }
 
-    pub(super) fn coalesce(&mut self, event: Event, handle: EmulationHandle) -> Event {
-        let Event::Pointer(Motion {
+    pub(super) fn path(&self) -> &[(f64, f64)] {
+        &self.path
+    }
+
+    fn reset(&mut self) {
+        self.clock = MotionClock::default();
+        self.last_post = None;
+    }
+
+    fn stage(&mut self, request: EmulationRequest) {
+        if let EmulationRequest::Consume(Event::Pointer(Motion { time, dx, dy }), handle, queued_at) =
+            request
+            && self.moves.back().is_none_or(|last| last.handle == handle)
+        {
+            let due = self.clock.schedule(time, queued_at);
+            diagnostics::elapsed(
+                super::Timing::MotionPlayout,
+                due.saturating_duration_since(queued_at),
+            );
+            self.moves.push_back(Move {
+                time,
+                dx,
+                dy,
+                handle,
+                queued_at,
+                due,
+            });
+        } else {
+            self.pending = Some(request);
+        }
+    }
+
+    pub(super) async fn recv(&mut self, pace: bool) -> Option<EmulationRequest> {
+        self.path.clear();
+        loop {
+            if self.moves.is_empty() {
+                if let Some(request) = self.pending.take() {
+                    self.reset();
+                    return Some(request);
+                }
+                let request = self.rx.recv().await?;
+                if !pace {
+                    self.reset();
+                    return Some(request);
+                }
+                self.stage(request);
+                if self.moves.is_empty() {
+                    continue;
+                }
+            }
+            while self.pending.is_none() && self.moves.len() < MAX_PENDING {
+                let Ok(request) = self.rx.try_recv() else {
+                    break;
+                };
+                self.stage(request);
+            }
+            let first = self.moves.front()?;
+            let now = tokio::time::Instant::now().into_std();
+            let flush = !pace
+                || self.pending.is_some()
+                || self.moves.len() >= MAX_PENDING
+                || self.rx.is_closed()
+                || first.time == 0;
+            let deadline = if first.due == first.queued_at {
+                first.due
+            } else {
+                self.last_post
+                    .map_or(first.due, |post| first.due.max(post + POST_INTERVAL))
+                    .min(first.due + Duration::from_millis(1))
+                    .min(first.queued_at + clock::BURST_LIMIT)
+            };
+            if flush || deadline <= now {
+                return self.pop(now, flush);
+            }
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline.into()) => {},
+                event = self.rx.recv() => {
+                    if let Some(event) = event {
+                        self.stage(event);
+                    }
+                }
+            }
+        }
+    }
+
+    fn pop(&mut self, now: Instant, flush: bool) -> Option<EmulationRequest> {
+        let Move {
             mut time,
             mut dx,
             mut dy,
-        }) = event
-        else {
-            return event;
-        };
-        for _ in 1..MAX_BATCH {
-            let Ok(request) = self.rx.try_recv() else {
-                break;
-            };
-            if let EmulationRequest::Consume(
-                Event::Pointer(Motion {
-                    time: t,
-                    dx: x,
-                    dy: y,
-                }),
-                next_handle,
-                _,
-            ) = request
-                && handle == next_handle
-                && compatible(dx, x)
-                && compatible(dy, y)
-            {
-                time = t;
-                dx += x;
-                dy += y;
-                diagnostics::pending(Gauge::Emulation, -1);
-                diagnostics::count(Counter::MotionCoalesced);
-            } else {
-                self.pending = Some(request);
-                break;
-            }
+            handle,
+            queued_at,
+            ..
+        } = self.moves.pop_front()?;
+        self.path.push((dx, dy));
+        while self.path.len() < MAX_BATCH
+            && let Some(next) = self.moves.front()
+            && (flush || next.due <= now)
+            && compatible(dx, next.dx)
+            && compatible(dy, next.dy)
+        {
+            time = next.time;
+            dx += next.dx;
+            dy += next.dy;
+            self.path.push((next.dx, next.dy));
+            self.moves.pop_front();
+            diagnostics::pending(Gauge::Emulation, -1);
+            diagnostics::count(Counter::MotionCoalesced);
         }
-        Event::Pointer(Motion { time, dx, dy })
+        self.last_post = Some(now);
+        Some(EmulationRequest::Consume(
+            Event::Pointer(Motion { time, dx, dy }),
+            handle,
+            queued_at,
+        ))
     }
 }
 
@@ -67,7 +169,6 @@ fn compatible(a: f64, b: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
 
     use input_event::{BTN_LEFT, KeyboardEvent, PointerEvent};
     use tokio::sync::oneshot;
@@ -81,14 +182,14 @@ mod tests {
     }
 
     fn queued(event: Event, handle: EmulationHandle) -> EmulationRequest {
-        EmulationRequest::Consume(event, handle, Instant::now())
+        EmulationRequest::Consume(event, handle, now())
     }
 
     async fn next(queue: &mut MotionQueue) -> (Event, EmulationHandle) {
-        let Some(EmulationRequest::Consume(event, handle, _)) = queue.recv().await else {
+        let Some(EmulationRequest::Consume(event, handle, _)) = queue.recv(true).await else {
             panic!("expected input");
         };
-        (queue.coalesce(event, handle), handle)
+        (event, handle)
     }
 
     #[tokio::test]
@@ -103,21 +204,123 @@ mod tests {
         }
         drop(tx);
         assert_eq!(next(&mut queue).await, (motion(17, 8.0, -4.0), 7));
+        assert_eq!(queue.path(), &[(0.5, -0.25); 16]);
         assert_eq!(next(&mut queue).await, (motion(33, 8.0, -4.0), 7));
         assert_eq!(next(&mut queue).await, (motion(45, 6.0, -3.0), 7));
-        assert!(queue.recv().await.is_none());
+        assert!(queue.recv(true).await.is_none());
     }
 
-    #[tokio::test]
+    fn now() -> Instant {
+        tokio::time::Instant::now().into_std()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn steady_input_preserves_the_last_step_and_never_delays_a_button() {
+        let (tx, rx) = tokio_mpsc::unbounded_channel();
+        let mut queue = MotionQueue::new(rx);
+        let start = now();
+        let send = |time| {
+            tx.send(EmulationRequest::Consume(motion(time, 1., 1.), 1, now()))
+                .unwrap()
+        };
+        send(100);
+        assert_eq!(next(&mut queue).await, (motion(100, 1., 1.), 1));
+        assert_eq!(now(), start);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        send(101);
+        let button = Event::Pointer(PointerEvent::Button {
+            time: 0,
+            button: BTN_LEFT,
+            state: 1,
+        });
+        let mut pending = Box::pin(queue.recv(true));
+        assert!(futures::poll!(&mut pending).is_pending());
+        tx.send(queued(button, 1)).unwrap();
+        assert!(matches!(
+            pending.await,
+            Some(EmulationRequest::Consume(
+                Event::Pointer(Motion { time: 101, .. }),
+                1,
+                _
+            ))
+        ));
+        assert_eq!(next(&mut queue).await, (button, 1));
+        assert_eq!(now() - start, Duration::from_millis(1));
+        send(102);
+        send(103);
+        for time in 102..=103 {
+            assert!(
+                matches!(queue.recv(false).await, Some(EmulationRequest::Consume(Event::Pointer(Motion{time:t,..}),1,_)) if t==time)
+            );
+            assert!(queue.path().is_empty());
+        }
+        send(104);
+        assert_eq!(next(&mut queue).await, (motion(104, 1., 1.), 1));
+        tokio::time::advance(Duration::from_millis(2)).await;
+        send(106);
+        assert_eq!(next(&mut queue).await, (motion(106, 1., 1.), 1));
+        assert!(now() - start <= Duration::from_millis(7));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn late_burst_is_spread_over_several_posts_with_no_drift() {
+        let (tx, rx) = tokio_mpsc::unbounded_channel();
+        let mut queue = MotionQueue::new(rx);
+        let send = |time| {
+            tx.send(EmulationRequest::Consume(
+                motion(time, 1.25, -0.5),
+                4,
+                now(),
+            ))
+            .unwrap()
+        };
+        send(1);
+        next(&mut queue).await;
+        tokio::time::advance(Duration::from_micros(75_680)).await;
+        let burst = now();
+        for i in 1..=38 {
+            send(1 + i * 2);
+        }
+        let mut posts = 0;
+        let mut sum = (0., 0.);
+        while sum.0 < 47.5 {
+            let (Event::Pointer(Motion { dx, dy, .. }), 4) = next(&mut queue).await else {
+                panic!()
+            };
+            sum.0 += dx;
+            sum.1 += dy;
+            posts += 1;
+        }
+        assert_eq!(sum, (47.5, -19.));
+        assert!(posts >= 4);
+        assert!((Duration::from_millis(5)..=Duration::from_millis(12)).contains(&(now() - burst)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn direction_changes_do_not_build_a_timing_backlog() {
+        let (tx, rx) = tokio_mpsc::unbounded_channel();
+        let mut queue = MotionQueue::new(rx);
+        let start = now();
+        for n in 0..400 {
+            let at = start + Duration::from_millis(n);
+            if now() < at {
+                tokio::time::advance(at - now()).await;
+            }
+            let dx = if n % 2 == 0 { 1. } else { -1. };
+            let step = motion(1 + n as u32, dx, 0.);
+            tx.send(EmulationRequest::Consume(step, 3, at)).unwrap();
+            assert_eq!(next(&mut queue).await, (step, 3));
+            assert!(now() - at <= Duration::from_millis(5));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn reversal_cannot_hide_a_return_edge() {
         let (tx, rx) = tokio_mpsc::unbounded_channel();
         let mut queue = MotionQueue::new(rx);
         for (t, dx) in [(1, 2.0), (2, 1.0), (3, -9.0)] {
             tx.send(queued(motion(t, dx, 0.0), 1)).unwrap();
         }
-        let (Event::Pointer(Motion { dx, dy, .. }), _) = next(&mut queue).await else {
-            panic!("expected motion");
-        };
         let mut pointer = PointerMotion::default();
         pointer.enter(Edge::Right);
         let display = Bounds {
@@ -125,7 +328,18 @@ mod tests {
             width: 1440.0,
             height: 2560.0,
         };
-        pointer.advance(Point { x: 1437.0, y: 10.0 }, dx, dy, true, &[display]);
+        let start = Point { x: 1437.0, y: 10.0 };
+        assert_eq!(next(&mut queue).await, (motion(1, 2., 0.), 1));
+        assert_eq!(
+            pointer
+                .advance_path(start, queue.path(), &[display])
+                .unwrap()
+                .x,
+            1439.
+        );
+        assert!(!pointer.returning());
+        assert_eq!(next(&mut queue).await, (motion(2, 1., 0.), 1));
+        pointer.advance_path(start, queue.path(), &[display]);
         assert!(pointer.returning());
         assert_eq!(next(&mut queue).await, (motion(3, -9.0, 0.0), 1));
     }
@@ -182,14 +396,14 @@ mod tests {
             assert_eq!(next(&mut queue).await, expected);
         }
         assert!(matches!(
-            queue.recv().await,
+            queue.recv(true).await,
             Some(EmulationRequest::Destroy(2, _))
         ));
         assert!(matches!(
-            queue.recv().await,
+            queue.recv(true).await,
             Some(EmulationRequest::Create(3, Edge::Left, _))
         ));
         assert_eq!(next(&mut queue).await, (step, 3));
-        assert!(queue.recv().await.is_none());
+        assert!(queue.recv(true).await.is_none());
     }
 }

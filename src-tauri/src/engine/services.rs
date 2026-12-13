@@ -185,6 +185,10 @@ impl EmulationService {
             let mut handles = HashSet::new();
 
             loop {
+                #[cfg(target_os = "macos")]
+                let next_request = request_rx.recv(pointer.can_pace());
+                #[cfg(not(target_os = "macos"))]
+                let next_request = request_rx.recv();
                 let request = tokio::select! {
                     biased;
                     reply = terminate_rx.recv() => {
@@ -195,7 +199,7 @@ impl EmulationService {
                         if let Some(reply) = reply { let _ = reply.send(()); }
                         return;
                     }
-                    request = request_rx.recv() => request,
+                    request = next_request => request,
                 };
                 let Some(request) = request else {
                     #[cfg(target_os = "macos")]
@@ -227,12 +231,6 @@ impl EmulationService {
                         if pointer.returning() {
                             continue;
                         }
-                        #[cfg(target_os = "macos")]
-                        let event = if pointer.can_coalesce() {
-                            request_rx.coalesce(event, handle)
-                        } else {
-                            event
-                        };
                         let span = Span::new(Timing::EmulationCall);
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
@@ -245,7 +243,8 @@ impl EmulationService {
                             })
                         );
                         #[cfg(target_os = "macos")]
-                        let (handled, mut failed) = match pointer.consume(event) {
+                        let (handled, mut failed) = match pointer.consume(event, request_rx.path())
+                        {
                             Ok(handled) => (handled, false),
                             Err(error) => {
                                 diagnostics::count(Counter::EmulationErrors);

@@ -28,15 +28,24 @@ metrics!(Counter,
     Captured => "captured", CaptureBackendDrops => "captureBackendDrops", UdpQueued => "udpQueued", UdpSent => "udpSent",
     UdpReceived => "udpReceived", UdpInvalid => "udpInvalid", UdpRejected => "udpRejected",
     UdpOutOfOrder => "udpOutOfOrder", UdpSequenceJumps => "udpSequenceJumps",
+    MotionDelayed8ms => "motionDelayed8ms", MotionDelayed16ms => "motionDelayed16ms",
     ReliableReceived => "reliableReceived", EmulationQueued => "emulationQueued",
     EmulationApplied => "emulationApplied", EmulationErrors => "emulationErrors",
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     MotionCoalesced => "motionCoalesced",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MotionPosts => "motionPosts",
     UdpSendErrors => "udpSendErrors", EventsDropped => "diagnosticEventsDropped",
 );
 metrics!(Timing,
     CaptureQueue => "captureQueue", UdpSendQueue => "udpSendQueue",
     NetworkQueue => "networkQueue", EmulationQueue => "emulationQueue",
+    MotionSourceGap => "motionSourceGap", MotionArrivalGap => "motionArrivalGap",
+    MotionExcessDelay => "motionExcessDelay",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MotionPostGap => "motionPostGap",
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    MotionPlayout => "motionPlayout",
     RuntimeLate => "runtimeLate", EngineNetwork => "engineNetwork",
     EngineCapture => "engineCapture", Commands => "commands",
     Clipboard => "clipboard", FileBridge => "fileBridge",

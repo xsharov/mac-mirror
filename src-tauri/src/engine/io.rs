@@ -70,7 +70,7 @@ impl Engine {
             }
             NetworkEvent::Input(address, datagram, queued_at) => {
                 diagnostics::elapsed(Timing::NetworkQueue, queued_at.elapsed());
-                self.handle_input(address, datagram).await;
+                self.handle_input(address, datagram, queued_at).await;
             }
             #[cfg(any(target_os = "macos", test))]
             NetworkEvent::ReturnEdge(handle) => {
@@ -267,7 +267,7 @@ impl Engine {
                 event,
             } => {
                 if self.valid_session(id, session_id) {
-                    self.consume_input(id, transfer_id, sequence, event, true)
+                    self.consume_input(id, transfer_id, sequence, event, None)
                         .await;
                 }
             }
@@ -327,7 +327,12 @@ impl Engine {
         }
     }
 
-    async fn handle_input(&mut self, address: SocketAddr, datagram: InputDatagram) {
+    async fn handle_input(
+        &mut self,
+        address: SocketAddr,
+        datagram: InputDatagram,
+        received_at: std::time::Instant,
+    ) {
         let Some(receiving) = self.receiving.as_ref() else {
             diagnostics::count(Counter::UdpRejected);
             return;
@@ -349,7 +354,7 @@ impl Engine {
             datagram.transfer_id,
             datagram.sequence,
             datagram.event,
-            false,
+            Some(received_at),
         )
         .await;
     }
@@ -360,7 +365,7 @@ impl Engine {
         transfer_id: TransferId,
         sequence: u64,
         event: protocol::InputEvent,
-        reliable: bool,
+        udp_arrival: Option<std::time::Instant>,
     ) {
         let Some(receiving) = self.receiving.as_mut() else {
             return;
@@ -368,7 +373,9 @@ impl Engine {
         if receiving.device_id != id || receiving.transfer_id != transfer_id || !event.is_finite() {
             return;
         }
-        if reliable {
+        if let Some(received_at) = udp_arrival {
+            receiving.udp_timing.observe(sequence, event, received_at);
+        } else {
             diagnostics::count(Counter::ReliableReceived);
             if receiving
                 .last_reliable_sequence
@@ -377,19 +384,7 @@ impl Engine {
                 return;
             }
             receiving.last_reliable_sequence = Some(sequence);
-        } else {
-            if let Some(previous) = receiving.last_udp_sequence {
-                if sequence <= previous {
-                    diagnostics::count(Counter::UdpOutOfOrder);
-                } else if sequence > previous.saturating_add(1) {
-                    diagnostics::count(Counter::UdpSequenceJumps);
-                }
-            }
-            receiving.last_udp_sequence = Some(
-                receiving
-                    .last_udp_sequence
-                    .map_or(sequence, |previous| previous.max(sequence)),
-            );
+            receiving.udp_timing.interrupt();
         }
         let receiving_handle = receiving.return_handle;
         if let protocol::InputEvent::Pointer(protocol::PointerEvent::Button {
@@ -472,6 +467,8 @@ impl Engine {
                     return;
                 }
                 let input = normalize_captured_input(input.into());
+                #[cfg(windows)]
+                let input = motion_timing::stamp(input, control.requested_at.elapsed());
                 if !control.acknowledged {
                     if !control.queue_input(input) {
                         self.release_control().await;

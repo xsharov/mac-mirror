@@ -26,6 +26,7 @@ pub(super) struct MacPointer {
     event_number: i64,
     previous_click: Option<(u32, Instant, i64, Point)>,
     last_event: Instant,
+    last_post: Option<(u32, Instant)>,
     last_displays: Instant,
     activity_id: Option<u32>,
 }
@@ -49,6 +50,7 @@ impl MacPointer {
             event_number: 1,
             previous_click: None,
             last_event: Instant::now(),
+            last_post: None,
             last_displays: Instant::now(),
             activity_id: wake_display.then_some(0),
         })
@@ -57,6 +59,7 @@ impl MacPointer {
     pub(super) fn enter(&mut self, edge: Edge) {
         self.declare_activity();
         self.last_event = Instant::now();
+        self.last_post = None;
         self.motion.enter(edge);
         self.refresh_displays();
         self.previous_click = None;
@@ -66,8 +69,8 @@ impl MacPointer {
         self.motion.returning()
     }
 
-    pub(super) fn can_coalesce(&self) -> bool {
-        self.linear && self.buttons.is_empty() && self.displays.len() == 1
+    pub(super) fn can_pace(&self) -> bool {
+        self.linear && self.buttons.is_empty() && !self.returning()
     }
 
     fn declare_activity(&mut self) {
@@ -93,17 +96,21 @@ impl MacPointer {
 
     pub(super) fn release(&mut self) {
         for button in self.buttons.keys().copied().collect::<Vec<_>>() {
-            let _ = self.consume(Event::Pointer(PointerEvent::Button {
-                time: 0,
-                button,
-                state: 0,
-            }));
+            let _ = self.consume(
+                Event::Pointer(PointerEvent::Button {
+                    time: 0,
+                    button,
+                    state: 0,
+                }),
+                &[],
+            );
         }
         self.motion = PointerMotion::default();
+        self.last_post = None;
         self.previous_click = None;
     }
 
-    pub(super) fn consume(&mut self, event: Event) -> Result<bool, String> {
+    pub(super) fn consume(&mut self, event: Event, path: &[(f64, f64)]) -> Result<bool, String> {
         let Event::Pointer(pointer @ (PointerEvent::Motion { .. } | PointerEvent::Button { .. })) =
             event
         else {
@@ -136,11 +143,19 @@ impl MacPointer {
         };
         let (point, kind, button, number, clicks, dx, dy) = match pointer {
             PointerEvent::Motion { dx, dy, .. } => {
-                let Some(point) = self
-                    .motion
-                    .advance(sampled, dx, dy, self.linear, &self.displays)
-                else {
+                let point = if path.len() > 1 {
+                    self.motion.advance_path(sampled, path, &self.displays)
+                } else {
+                    self.motion
+                        .advance(sampled, dx, dy, self.linear, &self.displays)
+                };
+                let Some(point) = point else {
                     return Ok(true);
+                };
+                let (dx, dy) = if self.can_pace() {
+                    super::pointer_motion::tap_deltas(point, dx, dy, &self.displays)
+                } else {
+                    (dx, dy)
                 };
                 let held = self.buttons.first_key_value();
                 let button = held.map_or(BTN_LEFT, |(&button, _)| button);
@@ -238,6 +253,18 @@ impl MacPointer {
             } else {
                 CGEventTapLocation::HID
             });
+        }
+        if let PointerEvent::Motion { time, .. } = pointer {
+            let now = Instant::now();
+            crate::diagnostics::count(super::Counter::MotionPosts);
+            if let Some((previous, at)) = self.last_post.replace((time, now))
+                && super::motion_timing::source_interval(previous, time).is_some()
+                && now.duration_since(at) < Duration::from_millis(250)
+            {
+                crate::diagnostics::elapsed(super::Timing::MotionPostGap, now.duration_since(at));
+            }
+        } else {
+            self.last_post = None;
         }
         Ok(true)
     }

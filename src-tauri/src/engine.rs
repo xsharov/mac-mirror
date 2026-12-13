@@ -15,6 +15,7 @@ mod admission;
 mod macos_pointer;
 #[cfg(any(target_os = "macos", test))]
 mod motion_queue;
+mod motion_timing;
 #[cfg(any(target_os = "macos", test))]
 mod pointer_motion;
 #[cfg(windows)]
@@ -314,7 +315,7 @@ struct ReceivingState {
     transfer_id: TransferId,
     return_handle: CaptureHandle,
     last_reliable_sequence: Option<u64>,
-    last_udp_sequence: Option<u64>,
+    udp_timing: motion_timing::UdpTiming,
     pressed_buttons: HashSet<u32>,
     layout_switch: LayoutSwitchState,
     shortcut_state: ClipboardShortcutState,

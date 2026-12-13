@@ -64,6 +64,19 @@ impl PointerMotion {
         self.position.unwrap_or(sampled)
     }
 
+    pub(super) fn advance_path(
+        &mut self,
+        sampled: Point,
+        steps: &[(f64, f64)],
+        displays: &[Bounds],
+    ) -> Option<Point> {
+        let mut point = sampled;
+        for &(dx, dy) in steps {
+            point = self.advance(point, dx, dy, true, displays)?;
+        }
+        Some(point)
+    }
+
     pub(super) fn advance(
         &mut self,
         sampled: Point,
@@ -112,6 +125,35 @@ impl PointerMotion {
         self.position = Some(point);
         Some(point)
     }
+}
+
+pub(super) fn tap_deltas(point: Point, dx: f64, dy: f64, displays: &[Bounds]) -> (f64, f64) {
+    let axis = |p: f64, d: f64, lo: f64, hi: f64| {
+        if p + d >= hi {
+            hi - 1.0 - p
+        } else if p + d <= lo {
+            lo + 1.0 - p
+        } else {
+            d
+        }
+    };
+    let (xmin, xmax, ymin, ymax) = displays.iter().fold(
+        (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |(x0, x1, y0, y1), d| {
+            (
+                x0.min(d.origin.x),
+                x1.max(d.origin.x + d.width),
+                y0.min(d.origin.y),
+                y1.max(d.origin.y + d.height),
+            )
+        },
+    );
+    (axis(point.x, dx, xmin, xmax), axis(point.y, dy, ymin, ymax))
 }
 
 fn crosses_edge(edge: Edge, target: Point, dx: f64, dy: f64, displays: &[Bounds]) -> bool {
@@ -264,6 +306,60 @@ mod tests {
                 .x,
             52.0
         );
+    }
+
+    #[test]
+    fn native_tap_does_not_add_a_batch_twice_at_an_outer_edge() {
+        let display = Bounds {
+            origin: Point { x: 0., y: -50. },
+            width: 1440.,
+            height: 2560.,
+        };
+        for (x, y, dx, dy) in [
+            (1421., -40., 21., -12.),
+            (17., 2500., -23., 10.),
+            (0., -50., -1., -2.),
+            (0., 10., 0., 5.),
+            (100., -50., 2., 0.),
+        ] {
+            let (rx, ry) = tap_deltas(Point { x, y }, dx, dy, &[display]);
+            assert!(x + rx > 0. && x + rx < 1440.);
+            assert!(y + ry > -50. && y + ry < 2510.);
+        }
+        assert_eq!(
+            tap_deltas(Point { x: 720., y: 100. }, 21., -8., &[display]),
+            (21., -8.)
+        );
+    }
+
+    #[test]
+    fn paced_motion_follows_the_path_around_offset_display_corners() {
+        let displays = [
+            Bounds {
+                origin: Point { x: 0., y: 0. },
+                width: 100.,
+                height: 100.,
+            },
+            Bounds {
+                origin: Point { x: 100., y: 50. },
+                width: 100.,
+                height: 100.,
+            },
+        ];
+        let start = Point { x: 98., y: 5. };
+        let steps = [(10., 0.), (1., 50.)];
+        let mut motion = PointerMotion::default();
+        motion.enter(Edge::Right);
+        assert_eq!(
+            motion.advance_path(start, &steps, &displays),
+            Some(Point { x: 100., y: 55. })
+        );
+        assert!(!motion.returning());
+        assert_eq!(
+            motion.advance_path(start, &[(99., 0.), (1., 0.)], &displays),
+            None
+        );
+        assert!(motion.returning());
     }
 
     #[test]
