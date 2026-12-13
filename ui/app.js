@@ -34,10 +34,6 @@
     monitorBindings: byId("monitorBindings"),
     monitorList: byId("monitorList"),
     refreshMonitorsButton: byId("refreshMonitorsButton"),
-    permissionCard: byId("permissionCard"),
-    permissionSummary: byId("permissionSummary"),
-    permissionList: byId("permissionList"),
-    requestPermissionsButton: byId("requestPermissionsButton"),
     lastUpdated: byId("lastUpdated"),
     toastRegion: byId("toastRegion"),
     confirmDialog: byId("confirmDialog"),
@@ -47,7 +43,6 @@
   const state = {
     snapshot: null,
     monitors: [],
-    permissions: null,
     online: false,
     polling: false,
     settingsDirty: false,
@@ -334,21 +329,6 @@
       </div>`).join("");
   }
 
-  function renderPermissions() {
-    const permissions = state.permissions;
-    if (!permissions) return;
-    elements.permissionCard.hidden = !permissions.macos;
-    if (!permissions.macos) return;
-    const entries = [
-      ["Accessibility", permissions.accessibility === true && permissions.inputControl === true],
-      ["Input Monitoring", value(permissions, "inputMonitoring", "input_monitoring") === true]
-    ];
-    const allGranted = entries.every(([, granted]) => granted);
-    elements.permissionSummary.textContent = allGranted ? "Ready to send and capture input." : "Permission is required to share input.";
-    elements.permissionList.innerHTML = entries.map(([name, granted]) => `<div class="permission-item"><span>${name}</span><span class="permission-value${granted ? " is-granted" : ""}">${granted ? "Granted" : "Required"}</span></div>`).join("");
-    elements.requestPermissionsButton.hidden = allGranted;
-  }
-
   function renderSnapshot(snapshot) {
     if (snapshot.recoveryNotice !== elements.recoveryNotice.textContent) {
       elements.recoveryNotice.hidden = !snapshot.recoveryNotice;
@@ -401,13 +381,6 @@
       renderMonitors();
       if (state.snapshot) window.MacMirrorMonitorSettings.render(state.snapshot.peers, state.monitors, elements.monitorBindings, updatePeer, escapeHtml);
     });
-  }
-
-  async function refreshPermissions(prompt = false, button = null) {
-    await action(button, async () => {
-      state.permissions = await call(prompt ? "request_permissions" : "get_permissions");
-      renderPermissions();
-    }, prompt ? "Permission request sent" : "");
   }
 
   async function updatePeer(id, patch, button = null) {
@@ -557,13 +530,6 @@
     } catch (_) {}
   });
 
-  elements.requestPermissionsButton.addEventListener("click", async () => {
-    try {
-      await refreshPermissions(true, elements.requestPermissionsButton);
-      window.setTimeout(() => refreshPermissions().catch(() => {}), 1500);
-    } catch (_) {}
-  });
-
   elements.mobileAddButton.addEventListener("click", () => {
     elements.addCard.scrollIntoView({ behavior: "smooth", block: "center" });
     window.setTimeout(() => byId("peerAddress").focus(), 350);
@@ -577,10 +543,8 @@
       return;
     }
     window.setInterval(pollSnapshot, 500);
-    window.setInterval(() => refreshPermissions().catch(() => {}), 15000);
     await Promise.allSettled([
       pollSnapshot(),
-      refreshPermissions(),
       refreshMonitors().catch((error) => {
         state.monitorError = errorMessage(error);
         renderMonitors();

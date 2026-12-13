@@ -256,7 +256,7 @@
               <div><h2>System access</h2><p id="permissionSummary">Checking input permissions…</p></div>
             </div>
             <div class="permission-list" id="permissionList"></div>
-            <button class="button button-secondary button-full" id="requestPermissionsButton" type="button">Open permission settings</button>
+            <button class="button button-secondary button-full" id="requestPermissionsButton" type="button" aria-haspopup="dialog">Set up access</button>
           </article>
           <article class="setup-card diagnostics-card">
             <div class="card-heading"><div><h2>Input diagnostics</h2><p id="diagnosticsVersion">Checking diagnostics…</p></div></div>
@@ -276,6 +276,38 @@
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+  <dialog class="permission-guide" id="permissionGuide" aria-labelledby="guideTitle" aria-describedby="guideIntro">
+    <div class="guide-emblem" aria-hidden="true">
+      <svg viewBox="0 0 32 32"><rect x="6" y="13" width="20" height="16" rx="5"/><path d="M10 13V9a6 6 0 0 1 12 0v4m-6 7v3"/></svg>
+      <svg viewBox="0 0 32 32"><path d="m6 16 7 7 13-14"/></svg>
+    </div>
+    <h2 id="guideTitle">Set up input sharing</h2>
+    <p id="guideIntro">Allow Mac Mirror to share your mouse and keyboard between computers.</p>
+    <ol class="guide-steps">
+      <li id="accessibilityStep">
+        <span class="step-number" aria-hidden="true">1</span>
+        <div><strong>Accessibility</strong><small>Control this Mac from your other computer.</small></div>
+        <span class="step-status"></span>
+      </li>
+      <li id="inputMonitoringStep">
+        <span class="step-number" aria-hidden="true">2</span>
+        <div><strong>Input Monitoring</strong><small>Send input when you cross a screen edge.</small></div>
+        <span class="step-status"></span>
+      </li>
+    </ol>
+    <div class="guide-detail" aria-live="polite">
+      <p id="guideInstruction"></p>
+      <button id="guideSettings" class="guide-link" type="button">Open System Settings <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></button>
+      <p id="guideFeedback"></p>
+    </div>
+    <p id="guideError" role="alert" hidden></p>
+    <div class="guide-actions">
+      <button id="guideSkip" class="button button-ghost" type="button">Set up later</button>
+      <button id="guideCheck" class="button button-secondary" type="button">Check again</button>
+      <button id="guideRequest" class="button button-primary" type="button" autofocus>Request access</button>
+      <button id="guideDone" class="button button-primary" type="button" hidden>Done</button>
+    </div>
+  </dialog>
   <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle">
     <form method="dialog">
       <span class="dialog-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16m-10 4v6m4-6v6M9 7l1-3h4l1 3m3 0-1 14H7L6 7"/></svg></span>
@@ -288,6 +320,7 @@
   <script src="./transfers.js" defer></script>
   <script src="./monitor-settings.js" defer></script>
   <script src="./app.js" defer></script>
+  <script src="./permissions.js" defer></script>
   <script src="./startup.js" defer></script>
   <script src="./updates.js" defer></script>
   <script src="./audio.js" defer></script>

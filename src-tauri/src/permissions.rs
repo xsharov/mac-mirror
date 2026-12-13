@@ -1,3 +1,10 @@
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Permission {
+    Accessibility,
+    InputMonitoring,
+}
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionState {
@@ -18,15 +25,36 @@ pub fn state() -> PermissionState {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn request() -> PermissionState {
+pub fn request(_: Permission) -> PermissionState {
     state()
+}
+
+#[tauri::command]
+pub fn open_permission_settings(permission: Permission) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("System access settings are only available on macOS.".into());
+    }
+    let pane = match permission {
+        Permission::Accessibility => "Privacy_Accessibility",
+        Permission::InputMonitoring => "Privacy_ListenEvent",
+    };
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(format!(
+            "x-apple.systempreferences:com.apple.preference.security?{pane}"
+        ))
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err("Could not open System Settings.".into());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
     use std::ffi::{c_uchar, c_void};
 
-    use super::PermissionState;
+    use super::{Permission, PermissionState};
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -69,10 +97,14 @@ mod macos {
         }
     }
 
-    pub fn request() -> PermissionState {
+    pub fn request(permission: Permission) -> PermissionState {
         let current = state();
         unsafe {
-            if !current.accessibility {
+            if matches!(permission, Permission::InputMonitoring) {
+                if !current.input_monitoring {
+                    CGRequestListenEventAccess();
+                }
+            } else if !current.accessibility {
                 let key = kAXTrustedCheckOptionPrompt;
                 let value = kCFBooleanTrue;
                 let options = CFDictionaryCreate(
@@ -87,8 +119,7 @@ mod macos {
                     AXIsProcessTrustedWithOptions(options);
                     CFRelease(options);
                 }
-            } else {
-                CGRequestListenEventAccess();
+            } else if !current.input_control {
                 CGRequestPostEventAccess();
             }
         }

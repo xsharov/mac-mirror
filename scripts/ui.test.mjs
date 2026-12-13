@@ -15,11 +15,16 @@ const browser = [
   "/usr/bin/google-chrome"
 ].find((path) => path && existsSync(path));
 
-function fixture(role) {
+function fixture(role, phase) {
   const issues = [];
   const calls = [];
+  const permissions = {
+    macos: role === "sender", accessibility: true,
+    inputControl: phase !== "setup", inputMonitoring: role === "sender" && !phase
+  };
+  let failRequest = true;
   const snapshot = {
-    recoveryNotice: role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
+    recoveryNotice: !phase && role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
     localAddresses: ["192.0.2.15"],
     pendingApprovals: Array.from({ length: 16 }, (_, index) => ({
@@ -43,7 +48,11 @@ function fixture(role) {
     calls.push({ name, args });
     switch (name) {
       case "get_snapshot": return snapshot;
-      case "get_permissions": return { accessibility: true, inputMonitoring: true, inputControl: false, macos: role === "sender" };
+      case "get_permissions": return { ...permissions };
+      case "open_permission_settings": return;
+      case "request_permissions":
+        if (failRequest) throw new Error("Permission request failed");
+        return { ...permissions };
       case "get_startup_state": return { supported: role === "receiver", enabled: false };
       case "get_input_diagnostics": return { directory: "/logs", version: "test", platform: role };
       case "check_app_update": return { current: "0.2.1", available: role === "sender" ? "0.2.2" : null };
@@ -56,7 +65,7 @@ function fixture(role) {
       default: issues.push("Unexpected command " + name);
     }
   }}};
-  window.addEventListener("load", () => setTimeout(() => {
+  window.addEventListener("load", () => setTimeout(async () => {
     function check(ok, message) {
       if (!ok) issues.push(message);
     }
@@ -73,7 +82,63 @@ function fixture(role) {
       const element = find(selector);
       check(element.scrollWidth <= element.clientWidth + 1, "Horizontal overflow in " + selector);
     }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    async function click(selector) {
+      reachable(selector);
+      find(selector).click();
+      await settle();
+    }
+    async function checkGuide() {
+      const guide = find("#permissionGuide");
+      const count = (command, permission) => calls.filter(({ name, args }) =>
+        name === command && (!permission || args?.permission === permission)).length;
+      check(count("get_permissions") > 0, "Permissions were never checked");
+      check(!count("request_permissions") && !count("open_permission_settings"), "Requested permissions on launch");
+      if (phase === "resume" || phase === "completed") {
+        check(!guide.open, "Guide returned after dismissal");
+        await click("#settingsTab");
+        await click("#requestPermissionsButton");
+        check(!count("request_permissions"), "Opening the guide requested permissions");
+      }
+      check(guide.open, "Permission guide did not open");
+      fits("#permissionGuide");
+      if (phase !== "setup") {
+        check(guide.dataset.step === "inputMonitoring", "Did not skip granted Accessibility");
+        await click("#guideSkip");
+        check(!guide.open, "Skip did not close the guide");
+        return;
+      }
+      check(guide.dataset.step === "accessibility", "Missing input control must require Accessibility");
+      await click("#guideRequest");
+      check(count("request_permissions", "accessibility") === 1, "Missing Accessibility request");
+      reachable("#guideError");
+      check(find("#guideError").textContent.trim(), "Missing request error message");
+      failRequest = false;
+      await click("#guideRequest");
+      check(count("request_permissions", "accessibility") === 2, "Could not retry request");
+      check(guide.dataset.step === "accessibility", "Request alone advanced the guide");
+      await click("#guideSettings");
+      check(count("open_permission_settings", "accessibility") === 1, "Wrong Accessibility settings");
+      permissions.inputControl = true;
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+      check(guide.dataset.step === "inputMonitoring", "Focus did not advance to Input Monitoring");
+      check(!find("#guideError").getClientRects().length, "Request error persisted after recovery");
+      await click("#guideRequest");
+      check(count("request_permissions", "inputMonitoring") === 1, "Missing Input Monitoring request");
+      await click("#guideSettings");
+      check(count("open_permission_settings", "inputMonitoring") === 1, "Wrong Input Monitoring settings");
+      permissions.inputMonitoring = true;
+      const checks = count("get_permissions");
+      await click("#guideCheck");
+      check(count("get_permissions") > checks && guide.dataset.step === "done", "Manual check did not confirm both grants");
+      await click("#guideDone");
+      check(!guide.open, "Done did not close the guide");
+    }
     try {
+      if (phase) return await checkGuide();
+      check(!find("#permissionGuide").open, "Unexpected permission guide");
+      check(!calls.some(({ name }) => name === "request_permissions"), "Unexpected permission request");
       if (snapshot.recoveryNotice) {
         check(!find("#settingsView").hidden, "Recovery did not open settings");
         check(find("#recoveryNotice").textContent === snapshot.recoveryNotice, "Missing recovery details");
@@ -118,23 +183,30 @@ function fixture(role) {
       reachable("#saveDiagnosticsButton");
       reachable("#openDiagnosticsButton");
       if (role === "sender") {
-        reachable("#requestPermissionsButton");
+        await click("#requestPermissionsButton");
+        reachable("#guideDone");
       } else {
         check(find("#permissionCard").hidden, "macOS access settings shown to Windows");
         reachable('label[for="startupInput"]');
       }
     } catch (error) {
       issues.push(error.message);
+    } finally {
+      document.title = "result-" + btoa(JSON.stringify({ width: innerWidth, height: innerHeight, issues }));
     }
-    document.title = "result-" + btoa(JSON.stringify({ width: innerWidth, height: innerHeight, issues }));
   }, 50));
 }
 
-for (const [width, height, role] of [
+for (const [width, height, role, phases = [""]] of [
   [840, 600, "receiver"], [840, 600, "sender"],
-  [1000, 680, "receiver"], [1000, 680, "sender"]
+  [1000, 680, "receiver"], [1000, 680, "sender"],
+  [840, 600, "sender", ["skip", "resume"]],
+  [840, 600, "sender", ["setup", "completed"]]
 ]) {
-  test(`Desktop controls at ${width}x${height} for ${role}`, {
+  const title = phases[0]
+    ? `Permission guide at ${width}x${height}: ${phases.join(" then ")}`
+    : `Desktop controls at ${width}x${height} for ${role}`;
+  test(title, {
     skip: !browser && "Set CHROME_PATH to run the browser checks"
   }, () => {
     const root = realpathSync(tmpdir());
@@ -144,11 +216,10 @@ for (const [width, height, role] of [
       cpSync(new URL("../ui/", import.meta.url), ui, { recursive: true });
       const page = join(ui, "index.html");
       const html = readFileSync(page, "utf8");
-      writeFileSync(page, html.replace("<head>", `<head><script>(${fixture})("${role}")</script>`));
       function run(w, h) {
         const result = spawnSync(browser, [
           "--headless", "--no-first-run", "--disable-background-networking",
-          "--user-data-dir=" + join(directory, "profile"), "--force-device-scale-factor=1",
+          "--user-data-dir=" + join(directory, `profile-${w}-${h}`), "--force-device-scale-factor=1",
           `--window-size=${w},${h}`, "--virtual-time-budget=350", "--dump-dom", pathToFileURL(page).href
         ], { windowsHide: true, encoding: "utf8", timeout: 30000 });
         assert.equal(result.status, 0, result.error?.message || result.stderr);
@@ -156,11 +227,14 @@ for (const [width, height, role] of [
         assert.ok(data, "The UI fixture did not finish");
         return JSON.parse(Buffer.from(data[1], "base64").toString());
       }
-      let actual = run(width, height);
-      if (actual.width !== width || actual.height !== height) {
-        actual = run(2 * width - actual.width, 2 * height - actual.height);
+      for (const phase of phases) {
+        writeFileSync(page, html.replace("<head>", `<head><script>(${fixture})("${role}", "${phase}")</script>`));
+        let actual = run(width, height);
+        if (actual.width !== width || actual.height !== height) {
+          actual = run(2 * width - actual.width, 2 * height - actual.height);
+        }
+        assert.deepEqual(actual, { width, height, issues: [] }, phase || title);
       }
-      assert.deepEqual(actual, { width, height, issues: [] });
     } finally {
       assert.equal(dirname(realpathSync(directory)), root);
       assert.match(basename(directory), /^mac-mirror-ui-[a-zA-Z0-9]{6}$/);

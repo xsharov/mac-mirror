@@ -216,8 +216,8 @@ async fn open_file_shelf(
 }
 
 #[tauri::command]
-fn request_permissions() -> permissions::PermissionState {
-    permissions::request()
+fn request_permissions(permission: permissions::Permission) -> permissions::PermissionState {
+    permissions::request(permission)
 }
 
 #[tauri::command]
@@ -293,6 +293,7 @@ pub fn run() {
             open_file_shelf,
             request_permissions,
             get_permissions,
+            permissions::open_permission_settings,
             list_monitors,
             set_monitor_input,
             get_monitor_input,
