@@ -91,10 +91,11 @@ mod desktop {
         let _lock = INSTALL
             .try_lock()
             .map_err(|_| "An update is already in progress.")?;
-        let update = check(&app)
+        let mut update = check(&app)
             .await?
             .filter(|candidate| candidate.version == version)
             .ok_or("The release changed. Check for updates again.")?;
+        update.timeout = Some(Duration::from_secs(120));
         let bytes = update
             .download(|_, _| {}, || {})
             .await
