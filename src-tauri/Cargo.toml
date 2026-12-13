@@ -80,6 +80,7 @@ block2 = "0.6.2"
 core-foundation = "0.10.1"
 core-graphics = { version = "0.25.0", features = ["elcapitan"] }
 foreign-types = "0.5.0"
+keycode = "1.0.0"
 libc = "0.2.177"
 objc2 = { version = "0.6.4", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [

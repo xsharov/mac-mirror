@@ -2323,6 +2323,7 @@ dependencies = [
  "input-capture",
  "input-emulation",
  "input-event",
+ "keycode",
  "libc",
  "local-ip-address",
  "log",

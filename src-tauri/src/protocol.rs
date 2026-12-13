@@ -464,10 +464,17 @@ async fn write_payload<W: AsyncWrite + Unpin>(
     writer: &mut W,
     payload: &[u8],
 ) -> Result<(), ProtocolError> {
-    writer
-        .write_all(&(payload.len() as u32).to_be_bytes())
-        .await?;
-    writer.write_all(payload).await?;
+    let length = (payload.len() as u32).to_be_bytes();
+    if payload.len() <= 128 {
+        let mut frame = [0u8; 132];
+        let len = length.len() + payload.len();
+        frame[..4].copy_from_slice(&length);
+        frame[4..len].copy_from_slice(payload);
+        writer.write_all(&frame[..len]).await?;
+    } else {
+        writer.write_all(&length).await?;
+        writer.write_all(payload).await?;
+    }
     Ok(())
 }
 
@@ -659,6 +666,51 @@ fn read_bytes<const N: usize>(payload: &[u8], offset: &mut usize) -> [u8; N] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_key_release_is_submitted_as_one_complete_frame() {
+        #[derive(Default)]
+        struct Sink(Vec<Vec<u8>>);
+        impl AsyncWrite for Sink {
+            fn poll_write(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                bytes: &[u8],
+            ) -> std::task::Poll<io::Result<usize>> {
+                self.0.push(bytes.to_vec());
+                std::task::Poll::Ready(Ok(bytes.len()))
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        let mut sink = Sink::default();
+        let message = WireMessage::Input {
+            session_id: 1,
+            transfer_id: 2,
+            sequence: 3,
+            event: InputEvent::Keyboard(KeyboardEvent::Key {
+                key: 57,
+                state: 0,
+                time: 23,
+            }),
+        };
+        write_frame(&mut sink, &message).await.unwrap();
+        assert_eq!(sink.0.len(), 1);
+        assert_eq!(
+            read_frame(&mut sink.0[0].as_slice()).await.unwrap(),
+            Some(message)
+        );
+    }
 
     #[test]
     fn clipboard_size_matches_wire_format_for_utf8_and_rgba() {

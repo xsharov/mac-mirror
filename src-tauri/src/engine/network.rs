@@ -21,6 +21,7 @@ fn make_connection(
         udp_address: SocketAddr::new(address.ip(), hello.udp_port),
         session_id,
         control_tx,
+        control_failed: std::cell::Cell::new(false),
         _tasks: tasks,
         last_seen: std::time::Instant::now(),
     }

@@ -188,6 +188,9 @@ impl EmulationService {
             let mut special = special_keys::SpecialKeys::default();
             #[cfg(target_os = "macos")]
             let mut russian = russian_keys::RussianKeys::default();
+            #[cfg(target_os = "macos")]
+            let mut keyboard = (backend == Some(input_emulation::Backend::MacOs))
+                .then(mac_keyboard::MacKeyboard::default);
 
             loop {
                 #[cfg(target_os = "macos")]
@@ -199,7 +202,12 @@ impl EmulationService {
                     reply = terminate_rx.recv() => {
                         diagnostics::gauge(Gauge::Emulation, 0);
                         #[cfg(target_os = "macos")]
-                        pointer.release();
+                        {
+                            if let Some(keys) = keyboard.as_mut() {
+                                keys.release_all();
+                            }
+                            pointer.release();
+                        }
                         emulation.terminate().await;
                         if let Some(reply) = reply { let _ = reply.send(()); }
                         return;
@@ -208,7 +216,12 @@ impl EmulationService {
                 };
                 let Some(request) = request else {
                     #[cfg(target_os = "macos")]
-                    pointer.release();
+                    {
+                        if let Some(keys) = keyboard.as_mut() {
+                            keys.release_all();
+                        }
+                        pointer.release();
+                    }
                     emulation.terminate().await;
                     return;
                 };
@@ -240,6 +253,7 @@ impl EmulationService {
                         if handles.insert(handle) {
                             let _ = emulation.create(handle).await;
                         }
+                        #[cfg(not(target_os = "macos"))]
                         let key_down = matches!(
                             event,
                             input_event::Event::Keyboard(input_event::KeyboardEvent::Key {
@@ -249,15 +263,17 @@ impl EmulationService {
                         );
                         #[cfg(target_os = "macos")]
                         let result = match event {
-                            input_event::Event::Keyboard(_) => special
-                                .consume(event, special_keys::perform)
-                                .and_then(|handled| {
-                                    if !handled && windows_russian_layout {
-                                        russian.consume(event)
-                                    } else {
-                                        Ok(handled)
+                            input_event::Event::Keyboard(key) => match keyboard.as_mut() {
+                                Some(keys) => (|| {
+                                    if !special.consume(event, special_keys::perform)?
+                                        && !(windows_russian_layout && russian.consume(event)?)
+                                    {
+                                        keys.consume(key)?;
                                     }
-                                }),
+                                    Ok::<_, String>(true)
+                                })(),
+                                None => Ok(false),
+                            },
                             input_event::Event::Pointer(_) => {
                                 pointer.consume(event, request_rx.path())
                             }
@@ -275,6 +291,9 @@ impl EmulationService {
                         let (handled, mut failed) = (false, false);
                         #[cfg(target_os = "macos")]
                         if pointer.returning() {
+                            if let Some(keys) = keyboard.as_mut() {
+                                keys.release_all();
+                            }
                             let tx = event_tx.clone();
                             tokio::task::spawn_local(async move {
                                 let _ = tx.send(NetworkEvent::ReturnEdge(handle)).await;
@@ -290,6 +309,7 @@ impl EmulationService {
                             diagnostics::count(Counter::EmulationApplied);
                         }
                         drop(span);
+                        #[cfg(not(target_os = "macos"))]
                         if key_down {
                             tokio::task::yield_now().await;
                         }
@@ -298,6 +318,9 @@ impl EmulationService {
                         handles.remove(&handle);
                         #[cfg(target_os = "macos")]
                         {
+                            if let Some(keys) = keyboard.as_mut() {
+                                keys.release_all();
+                            }
                             special = special_keys::SpecialKeys::default();
                             russian = russian_keys::RussianKeys::default();
                             pointer.release();

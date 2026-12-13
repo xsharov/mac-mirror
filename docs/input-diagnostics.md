@@ -20,6 +20,7 @@ The recorder uses a separate thread, a bounded event channel, atomic counters an
 | `maxUs.udpSendCall` | Time in the socket send operation, including waits for write readiness. |
 | `maxUs.udpKernelWait` | On a supported IPv4 Mac socket, time from the kernel receive timestamp to the application reading the datagram, using the local Mach clock. It includes time waiting in the socket queue. |
 | `maxUs.motionDeadlineLate` | Time the Mac input worker exceeded the scheduled dispatch deadline for the first motion in a paced batch. Deliberate smoothing and early flushes are excluded. |
+| `maxUs.keyDeliveryExcess` | Extra time between processing consecutive keyboard events relative to their original spacing on Windows. The maximum excludes source intervals over two seconds, long idle gaps and peers without timestamps. This includes transport and processing delays. Key codes and text are never recorded. |
 | `maxUs.emulationCall`, `pointerSample`, `pointerPost`, `displayRefresh` | Time spent applying input and in individual CoreGraphics operations. |
 | `maxUs.clipboard`, `fileBridge`, `commands`, `engineNetwork`, `engineCapture` | Input-engine handler duration, including awaited work. Compare with runtime lateness to distinguish a blocked runtime from an engine awaiting another service. |
 | `activeUs` | Handlers still active when the recorder sampled them, including handlers that never returned. Overlapping operations of one kind report the continuous busy interval beginning with the first call. |

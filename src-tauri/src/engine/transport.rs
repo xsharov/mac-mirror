@@ -32,6 +32,9 @@ impl Engine {
         let Some(connection) = self.connections.get(&connection_id) else {
             return;
         };
+        if connection.control_failed.get() {
+            return;
+        }
         let low_priority = matches!(
             &message,
             WireMessage::Clipboard { .. } | WireMessage::Ping { .. } | WireMessage::Pong { .. }
@@ -44,11 +47,20 @@ impl Engine {
                     tokio_mpsc::error::TrySendError::Full(_) => "control queue is full",
                     tokio_mpsc::error::TrySendError::Closed(_) => "control connection closed",
                 };
-                let _ = self.event_tx.try_send(NetworkEvent::Disconnected(
+                connection.control_failed.set(true);
+                let disconnect = NetworkEvent::Disconnected(
                     connection_id,
                     connection.session_id,
                     reason.to_owned(),
-                ));
+                );
+                if let Err(tokio_mpsc::error::TrySendError::Full(event)) =
+                    self.event_tx.try_send(disconnect)
+                {
+                    let tx = self.event_tx.clone();
+                    tokio::task::spawn_local(async move {
+                        let _ = tx.send(event).await;
+                    });
+                }
             }
         }
     }

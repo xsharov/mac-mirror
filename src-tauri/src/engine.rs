@@ -13,6 +13,8 @@ use futures::StreamExt;
 mod admission;
 #[cfg(target_os = "macos")]
 mod mac_activity;
+#[cfg(any(target_os = "macos", test))]
+mod mac_keyboard;
 #[cfg(target_os = "macos")]
 mod mac_udp;
 #[cfg(target_os = "macos")]
@@ -236,6 +238,7 @@ struct Connection {
     udp_address: SocketAddr,
     session_id: SessionId,
     control_tx: tokio_mpsc::Sender<WireMessage>,
+    control_failed: std::cell::Cell<bool>,
     _tasks: ConnectionTasks,
     last_seen: std::time::Instant,
 }
@@ -333,6 +336,7 @@ struct ReceivingState {
     return_handle: CaptureHandle,
     last_reliable_sequence: Option<u64>,
     udp_timing: motion_timing::UdpTiming,
+    key_timing: motion_timing::KeyTiming,
     pressed_buttons: HashSet<u32>,
     layout_switch: LayoutSwitchState,
     shortcut_state: ClipboardShortcutState,

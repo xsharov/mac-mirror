@@ -6,19 +6,45 @@ use super::{
 };
 
 #[cfg(any(windows, test))]
+use super::protocol::KeyboardEvent;
+
+#[cfg(any(windows, test))]
 pub(super) fn stamp(mut event: InputEvent, elapsed: Duration) -> InputEvent {
-    if let InputEvent::Pointer(PointerEvent::Motion { time, .. }) = &mut event {
+    if let InputEvent::Pointer(PointerEvent::Motion { time, .. })
+    | InputEvent::Keyboard(KeyboardEvent::Key { time, .. }) = &mut event
+    {
         *time = 1 + (elapsed.as_millis() % u128::from(u32::MAX)) as u32;
     }
     event
 }
 
 pub(super) fn source_interval(previous: u32, current: u32) -> Option<Duration> {
+    let ms = elapsed_ms(previous, current)?;
+    (ms <= 16).then(|| Duration::from_millis(u64::from(ms)))
+}
+
+fn elapsed_ms(previous: u32, current: u32) -> Option<u32> {
     if previous == 0 || current == 0 {
         return None;
     }
-    let ms = current.wrapping_sub(previous) - u32::from(current < previous);
-    (ms <= 16).then(|| Duration::from_millis(u64::from(ms)))
+    Some(current.wrapping_sub(previous) - u32::from(current < previous))
+}
+
+#[derive(Default)]
+pub(super) struct KeyTiming {
+    last: Option<(u32, Instant)>,
+}
+
+impl KeyTiming {
+    pub(super) fn excess(&mut self, time: u32, now: Instant) -> Option<Duration> {
+        let (previous, received) = self.last.replace((time, now))?;
+        let step = elapsed_ms(previous, time)?;
+        let interval = now.checked_duration_since(received)?;
+        if step > 2000 || interval > Duration::from_secs(5) {
+            return None;
+        }
+        Some(interval.saturating_sub(Duration::from_millis(u64::from(step))))
+    }
 }
 
 #[derive(Default)]
@@ -106,6 +132,36 @@ mod tests {
             state: 1,
         });
         assert_eq!(stamp(button, wrap), button);
+    }
+
+    #[test]
+    fn key_timing_excludes_typing_pauses_and_unstamped_peers() {
+        let mut keys = KeyTiming::default();
+        let at = Instant::now();
+        let key = InputEvent::Keyboard(KeyboardEvent::Key {
+            time: 0,
+            key: 57,
+            state: 1,
+        });
+        assert_eq!(
+            stamp(key, Duration::from_millis(32)),
+            InputEvent::Keyboard(KeyboardEvent::Key {
+                time: 33,
+                key: 57,
+                state: 1
+            })
+        );
+        assert_eq!(keys.excess(0, at), None);
+        assert_eq!(keys.excess(1, at), None);
+        assert_eq!(
+            keys.excess(81, at + Duration::from_millis(600)),
+            Some(Duration::from_millis(520))
+        );
+        assert_eq!(
+            keys.excess(200, at + Duration::from_millis(610)),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(keys.excess(5000, at + Duration::from_secs(6)), None);
     }
 
     #[test]

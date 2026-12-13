@@ -291,9 +291,7 @@ impl ClipboardShortcutState {
                 } else if !was_pressed {
                     active.consumed_source |= bit;
                 }
-                if self.pressed_modifiers & shortcut_modifier_mask(active.source) == 0
-                    && !matches!(active.key, SHORTCUT_KEY_C | SHORTCUT_KEY_V)
-                {
+                if self.pressed_modifiers & shortcut_modifier_mask(active.source) == 0 {
                     events.extend(self.finish(time));
                 }
             }

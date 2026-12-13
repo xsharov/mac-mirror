@@ -405,6 +405,11 @@ impl Engine {
             }
             receiving.last_reliable_sequence = Some(sequence);
             receiving.udp_timing.interrupt();
+            if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { time, .. }) = event
+                && let Some(delay) = receiving.key_timing.excess(time, std::time::Instant::now())
+            {
+                diagnostics::elapsed(Timing::KeyDeliveryExcess, delay);
+            }
         }
         let receiving_handle = receiving.return_handle;
         if let protocol::InputEvent::Pointer(protocol::PointerEvent::Button {

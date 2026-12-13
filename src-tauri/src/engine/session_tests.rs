@@ -164,6 +164,52 @@ async fn inbound(device_id: DeviceId, udp_port: u16) -> (TcpStream, NetworkEvent
 }
 
 #[tokio::test]
+async fn a_full_network_queue_cannot_hide_a_lost_key_release() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let id = DeviceId::new();
+            let mut engine = test_engine(directory.path(), vec![]);
+            engine.settings.approve(id);
+            let (_client, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let (control, _rx) = tokio_mpsc::channel(1);
+            engine.connections.get_mut(&id).unwrap().control_tx = control;
+            let (events, mut rx) = tokio_mpsc::channel(1);
+            engine.event_tx = events;
+            engine
+                .event_tx
+                .try_send(NetworkEvent::ListenerError("busy".to_string()))
+                .unwrap();
+            engine.send_control(id, WireMessage::Ping { nonce: 3 });
+            engine.send_control(id, WireMessage::Ping { nonce: 4 });
+            assert!(!engine.connections[&id].control_failed.get());
+            let up = protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
+                time: 0,
+                key: input_event::scancode::Linux::KeySpace as u32,
+                state: 0,
+            });
+            engine.send_reliable_input(id, 10, up);
+            engine.send_reliable_input(id, 10, up);
+            assert!(engine.connections[&id].control_failed.get());
+            assert!(matches!(
+                rx.recv().await,
+                Some(NetworkEvent::ListenerError(_))
+            ));
+            let event = timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(event,NetworkEvent::Disconnected(peer,_,_) if peer==id));
+            engine.handle_network(event).await;
+            assert!(engine.connections.is_empty());
+            tokio::task::yield_now().await;
+            assert!(rx.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn approval_only_applies_to_the_displayed_request() {
     LocalSet::new()
         .run_until(async {

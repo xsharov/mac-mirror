@@ -115,6 +115,32 @@ fn deferred_file_paste_preserves_the_previous_word_navigation_release() {
 }
 
 #[test]
+fn releasing_control_first_does_not_repeat_copy_or_paste() {
+    for key in [KeyC, KeyV] {
+        let mut state = enabled();
+        translate(&mut state, KeyLeftCtrl, 1);
+        translate(&mut state, key, 1);
+        assert!(state.take_action().is_some());
+        assert_eq!(
+            translate(&mut state, KeyLeftCtrl, 0),
+            [
+                shortcut_key_input(1, key as u32, 0),
+                shortcut_key_input(1, KeyLeftMeta as u32, 0),
+            ]
+        );
+        assert_eq!(
+            translate(&mut state, key, 1),
+            [shortcut_key_input(1, key as u32, 1)]
+        );
+        assert!(state.take_action().is_none());
+        assert_eq!(
+            translate(&mut state, key, 0),
+            [shortcut_key_input(1, key as u32, 0)]
+        );
+    }
+}
+
+#[test]
 fn control_and_shift_select_words_then_return_to_regular_copy() {
     for order in [[KeyLeftCtrl, KeyRightShift], [KeyRightShift, KeyLeftCtrl]] {
         let mut state = enabled();

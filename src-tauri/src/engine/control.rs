@@ -11,6 +11,7 @@ impl ReceivingState {
             return_handle,
             last_reliable_sequence: None,
             udp_timing: Default::default(),
+            key_timing: Default::default(),
             pressed_buttons: HashSet::new(),
             layout_switch: Default::default(),
             shortcut_state: ClipboardShortcutState::default(),
