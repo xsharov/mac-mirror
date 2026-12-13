@@ -15,6 +15,7 @@ fn make_connection(
         key_id,
         remote_device_id: hello.device_id,
         remote_device_name: hello.device_name,
+        accepts_media_keys: hello.accepts_media_keys,
         outbound,
         address,
         udp_address: SocketAddr::new(address.ip(), hello.udp_port),
@@ -59,7 +60,8 @@ async fn connect_peer(
     .await
     .map_err(|_| Failed("handshake write timed out".to_owned()))?
     .map_err(|error| Failed(error.to_string()))?;
-    match wait_for_approval(&mut reader).await.map_err(Failed)? {
+    let response = wait_for_approval(&mut reader).await.map_err(Failed)?;
+    match response.message {
         WireMessage::Approved {
             session_id,
             device_id,
@@ -71,6 +73,7 @@ async fn connect_peer(
                 device_id,
                 device_name,
                 udp_port,
+                accepts_media_keys: response.accepts_media_keys,
             },
             address,
             session_id,
@@ -84,7 +87,7 @@ async fn connect_peer(
     }
 }
 
-async fn wait_for_approval<R>(reader: &mut R) -> Result<WireMessage, String>
+async fn wait_for_approval<R>(reader: &mut R) -> Result<protocol::PeerHandshake, String>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -93,14 +96,14 @@ where
         if tokio::time::Instant::now() >= deadline {
             return Err("approval timed out".to_owned());
         }
-        let message = tokio::time::timeout_at(deadline, protocol::read_handshake_frame(reader))
+        let response = tokio::time::timeout_at(deadline, protocol::read_peer_handshake(reader))
             .await
             .map_err(|_| "approval timed out".to_owned())?
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "connection closed".to_owned())?;
-        match message {
+        match response.message {
             WireMessage::AwaitingApproval => {}
-            response @ (WireMessage::Approved { .. } | WireMessage::Rejected { .. }) => {
+            WireMessage::Approved { .. } | WireMessage::Rejected { .. } => {
                 return Ok(response);
             }
             _ => return Err("unexpected approval response".to_owned()),
@@ -153,11 +156,11 @@ async fn receive_initial_connection(
     admission: AdmissionPermit,
 ) {
     let (mut reader, mut writer) = tokio::io::split(stream);
-    let first = match protocol::read_handshake_frame(&mut reader).await {
+    let first = match protocol::read_peer_handshake(&mut reader).await {
         Ok(Some(message)) => message,
         _ => return,
     };
-    let hello = match first {
+    let hello = match first.message {
         WireMessage::TransferHello { binding } => {
             let _ = event_tx
                 .send(NetworkEvent::InboundTransfer {
@@ -179,6 +182,7 @@ async fn receive_initial_connection(
             device_id,
             device_name,
             udp_port,
+            accepts_media_keys: first.accepts_media_keys,
         },
         WireMessage::Hello { version, .. } => {
             let _ = protocol::write_handshake_frame(
@@ -374,6 +378,52 @@ mod network_limit_tests {
 #[cfg(test)]
 mod task_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn both_ends_preserve_the_advertised_media_capability() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let mut server = Engine::unstarted(
+                    ConfigStore::new(directory.path().join("config.json")),
+                    AppSettings::default(),
+                    mpsc::channel().1,
+                    mpsc::channel().0,
+                );
+                let client = AppSettings::default();
+                let id = client.device_id;
+                server.settings.approve(id);
+                let listener_task = spawn_tcp_listener(listener, server.event_tx.clone());
+                let peer = PeerConfig::new(address.to_string(), Edge::Right);
+                let outbound = tokio::task::spawn_local(connect_peer(
+                    peer,
+                    address,
+                    client,
+                    tokio_mpsc::channel(8).0,
+                ));
+                let hello = timeout(Duration::from_secs(2), server.event_rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                server.handle_network(hello).await;
+                let Ok(connection) = timeout(Duration::from_secs(2), outbound)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                else {
+                    panic!("expected an approved connection");
+                };
+                assert_eq!(connection.accepts_media_keys, cfg!(target_os = "macos"));
+                assert_eq!(
+                    server.connections[&id].accepts_media_keys,
+                    cfg!(target_os = "macos")
+                );
+                listener_task.abort();
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn dropping_connection_tasks_aborts_both_halves() {

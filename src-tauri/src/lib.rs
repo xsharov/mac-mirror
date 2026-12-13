@@ -7,6 +7,8 @@ mod engine;
 mod file_bridge;
 mod file_tasks;
 mod file_transfer;
+#[cfg(target_os = "macos")]
+mod input_source;
 mod model;
 mod monitor;
 mod permissions;
@@ -63,7 +65,7 @@ where
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SettingsRequest {
+pub(crate) struct SettingsRequest {
     device_name: String,
     listen_port: u16,
     clipboard_enabled: bool,
@@ -73,6 +75,12 @@ struct SettingsRequest {
     windows_layout_switch: bool,
     #[serde(default = "enabled_by_default")]
     linear_mouse_movement: bool,
+    #[serde(default)]
+    mirror_media_keys: bool,
+    #[serde(default)]
+    windows_text_shortcuts: bool,
+    #[serde(default)]
+    windows_russian_layout: bool,
 }
 
 fn enabled_by_default() -> bool {
@@ -171,15 +179,7 @@ fn update_settings(
 ) -> Result<(), String> {
     state
         .engine
-        .request(|reply| engine::EngineCommand::UpdateSettings {
-            device_name: request.device_name,
-            listen_port: request.listen_port,
-            clipboard_enabled: request.clipboard_enabled,
-            clipboard_shortcuts: request.clipboard_shortcuts,
-            windows_layout_switch: request.windows_layout_switch,
-            linear_mouse_movement: request.linear_mouse_movement,
-            reply,
-        })??;
+        .request(|reply| engine::EngineCommand::UpdateSettings(request, reply))??;
     state.engine.shutdown_and_wait()?;
     app.restart()
 }
@@ -365,6 +365,10 @@ pub fn run() {
             }
             let mut store = config::ConfigStore::at_default_location()?;
             let settings = store.load_or_create()?;
+            #[cfg(target_os = "macos")]
+            if settings.windows_russian_layout {
+                input_source::start();
+            }
             let recovering = store.recovery_notice().is_some();
             let engine = EngineHandle::start(store, settings)?;
             app.manage(AppState { engine });

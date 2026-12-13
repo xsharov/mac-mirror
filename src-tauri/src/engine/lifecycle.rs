@@ -19,6 +19,8 @@ impl Engine {
             #[cfg(target_os = "macos")]
             capture_displays: Vec::new(),
             emulation: None,
+            #[cfg(target_os = "macos")]
+            playback_tx: None,
             clipboard: None,
             file_bridge: None,
             connections: HashMap::new(),
@@ -111,6 +113,8 @@ impl Engine {
                 platform_emulation_backend(),
                 self.settings.linear_mouse_movement,
                 #[cfg(target_os = "macos")]
+                self.settings.windows_russian_layout,
+                #[cfg(target_os = "macos")]
                 self.event_tx.clone(),
             )
             .await
@@ -173,6 +177,21 @@ impl Engine {
     }
 
     async fn run(&mut self) {
+        #[cfg(windows)]
+        let _media_keys = if self.settings.mirror_media_keys {
+            match windows_media::MediaKeys::start(self.event_tx.clone()) {
+                Ok(listener) => {
+                    diagnostics::event("media.listener_ready", serde_json::json!({}));
+                    Some(listener)
+                }
+                Err(error) => {
+                    self.set_error(format!("Media keys unavailable: {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let runtime_probe = tokio::task::spawn_local(async {
             let mut probe = interval(Duration::from_millis(10));
             probe.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -284,25 +303,8 @@ impl Engine {
                     let result = self.reject(id).await;
                     let _ = reply.send(result);
                 }
-                EngineCommand::UpdateSettings {
-                    device_name,
-                    listen_port,
-                    clipboard_enabled,
-                    clipboard_shortcuts,
-                    windows_layout_switch,
-                    linear_mouse_movement,
-                    reply,
-                } => {
-                    let result = self
-                        .update_settings(
-                            device_name,
-                            listen_port,
-                            clipboard_enabled,
-                            clipboard_shortcuts,
-                            windows_layout_switch,
-                            linear_mouse_movement,
-                        )
-                        .await;
+                EngineCommand::UpdateSettings(request, reply) => {
+                    let result = self.update_settings(request).await;
                     let _ = reply.send(result);
                 }
                 EngineCommand::CancelFileTransfer(id, reply) => {

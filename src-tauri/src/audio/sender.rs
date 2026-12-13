@@ -1,4 +1,5 @@
 use super::capture::{AudioBlock, CaptureStream};
+use crate::protocol::PlaybackKey;
 use audio_mirror_wire::{
     MEDIA_COMMAND_PACKET_BYTES, MediaCommand, PACKET_BYTES, PacketHeader, StereoBlock,
     decode_media_command, encode_packet,
@@ -357,6 +358,14 @@ fn control_loop(
 }
 
 pub fn execute_media_command(command: MediaCommand) -> Result<(), String> {
+    execute_playback(match command {
+        MediaCommand::PlayPause => PlaybackKey::PlayPause,
+        MediaCommand::Next => PlaybackKey::Next,
+        MediaCommand::Previous => PlaybackKey::Previous,
+    })
+}
+
+pub(crate) fn execute_playback(command: PlaybackKey) -> Result<(), String> {
     let sender = match MEDIA_REMOTE_SENDER.get_or_init(load_media_remote_sender) {
         Ok(sender) => *sender,
         Err(error) => return Err(error.clone()),
@@ -387,12 +396,21 @@ fn load_media_remote_sender() -> Result<MediaRemoteSender, String> {
     Ok(unsafe { std::mem::transmute::<*mut c_void, MediaRemoteSender>(symbol) })
 }
 
-const fn media_remote_command(command: MediaCommand) -> i32 {
+const fn media_remote_command(command: PlaybackKey) -> i32 {
     match command {
-        MediaCommand::PlayPause => 2,
-        MediaCommand::Next => 4,
-        MediaCommand::Previous => 5,
+        PlaybackKey::PlayPause => 2,
+        PlaybackKey::Stop => 3,
+        PlaybackKey::Next => 4,
+        PlaybackKey::Previous => 5,
     }
+}
+
+#[test]
+fn playback_actions_match_media_remote_commands() {
+    assert_eq!(media_remote_command(PlaybackKey::PlayPause), 2);
+    assert_eq!(media_remote_command(PlaybackKey::Stop), 3);
+    assert_eq!(media_remote_command(PlaybackKey::Next), 4);
+    assert_eq!(media_remote_command(PlaybackKey::Previous), 5);
 }
 
 fn pcm16(source: AudioBlock) -> StereoBlock {

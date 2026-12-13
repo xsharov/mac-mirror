@@ -8,9 +8,11 @@ use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 mod handshake;
+#[cfg(test)]
+pub use handshake::read_handshake_frame;
 pub use handshake::{
-    MAX_DEVICE_NAME_BYTES, MAX_HANDSHAKE_FRAME_SIZE, handshake_device_name, read_handshake_frame,
-    validate_device_name, write_handshake_frame,
+    MAX_DEVICE_NAME_BYTES, MAX_HANDSHAKE_FRAME_SIZE, PeerHandshake, handshake_device_name,
+    read_peer_handshake, validate_device_name, write_handshake_frame,
 };
 
 pub const PROTOCOL_VERSION: u16 = 3;
@@ -114,6 +116,19 @@ pub enum WireMessage {
     Pong {
         nonce: u64,
     },
+    MediaKey {
+        session_id: SessionId,
+        command: PlaybackKey,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybackKey {
+    Previous,
+    PlayPause,
+    Next,
+    Stop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,10 +457,17 @@ where
     W: AsyncWrite + Unpin,
 {
     let payload = encode_wire_payload(message)?;
+    write_payload(writer, &payload).await
+}
+
+async fn write_payload<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    payload: &[u8],
+) -> Result<(), ProtocolError> {
     writer
         .write_all(&(payload.len() as u32).to_be_bytes())
         .await?;
-    writer.write_all(&payload).await?;
+    writer.write_all(payload).await?;
     Ok(())
 }
 

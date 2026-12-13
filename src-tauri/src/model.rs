@@ -206,6 +206,9 @@ pub struct AppSettings {
     pub clipboard_shortcuts: ClipboardShortcuts,
     pub windows_layout_switch: bool,
     pub linear_mouse_movement: bool,
+    pub mirror_media_keys: bool,
+    pub windows_text_shortcuts: bool,
+    pub windows_russian_layout: bool,
     pub approved_device_ids: Vec<DeviceId>,
     pub peers: Vec<PeerConfig>,
 }
@@ -247,6 +250,9 @@ impl Default for AppSettings {
             clipboard_shortcuts: ClipboardShortcuts::default(),
             windows_layout_switch: true,
             linear_mouse_movement: true,
+            mirror_media_keys: false,
+            windows_text_shortcuts: false,
+            windows_russian_layout: false,
             approved_device_ids: Vec::new(),
             peers: Vec::new(),
         }

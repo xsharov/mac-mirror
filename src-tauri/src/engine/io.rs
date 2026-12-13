@@ -58,6 +58,8 @@ impl Engine {
                     }
                 }
             }
+            #[cfg(any(windows, test))]
+            NetworkEvent::LocalMediaKey(command) => self.mirror_playback_key(command),
             NetworkEvent::Wire(id, session_id, message) => {
                 if self.valid_session(id, session_id) {
                     self.handle_wire(id, message).await;
@@ -260,6 +262,17 @@ impl Engine {
                     }
                 }
             }
+            #[cfg(target_os = "macos")]
+            WireMessage::MediaKey {
+                session_id,
+                command,
+            } => {
+                if self.accepts_playback_from(id, session_id)
+                    && let Err(error) = self.queue_playback(command)
+                {
+                    self.set_error(format!("Media controls unavailable: {error}"));
+                }
+            }
             WireMessage::Input {
                 session_id,
                 transfer_id,
@@ -374,6 +387,13 @@ impl Engine {
             return;
         }
         if let Some(received_at) = udp_arrival {
+            #[cfg(target_os = "macos")]
+            if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { key, .. }) = event
+                && special_keys::Action::from_key(key).is_some()
+            {
+                diagnostics::count(Counter::UdpRejected);
+                return;
+            }
             receiving.udp_timing.observe(sequence, event, received_at);
         } else {
             diagnostics::count(Counter::ReliableReceived);
@@ -402,24 +422,19 @@ impl Engine {
             event,
             self.settings.windows_layout_switch,
         );
-        let events = layout_events
+        let mut events = layout_events
             .into_iter()
             .flat_map(|event| {
-                translate_clipboard_shortcut(
-                    &mut receiving.shortcut_state,
-                    event,
-                    self.settings.clipboard_shortcuts,
-                )
+                translate_keyboard_shortcuts(&mut receiving.shortcut_state, event, &self.settings)
             })
             .collect::<Vec<_>>();
         let shortcut_action = receiving.shortcut_state.take_action();
         if shortcut_action == Some(ClipboardShortcutAction::Paste)
             && let Some(transfer_id) = self.pending_incoming_file_clipboard()
+            && let Some(receiving) = self.receiving.as_mut()
         {
-            if let Some(receiving) = self.receiving.as_mut() {
-                receiving.deferred_file_paste = Some(transfer_id);
-            }
-            return;
+            receiving.deferred_file_paste = Some(transfer_id);
+            receiving.shortcut_state.defer_paste(&mut events);
         }
         for event in events {
             let result = self.emulation.as_ref().map(|emulation| {

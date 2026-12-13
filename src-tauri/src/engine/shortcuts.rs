@@ -13,21 +13,22 @@ const SHORTCUT_CONTROL_MASK: u16 = 0b0000_0000_0000_0011;
 const SHORTCUT_SHIFT_MASK: u16 = 0b0000_0000_0000_1100;
 const SHORTCUT_ALT_MASK: u16 = 0b0000_0000_0011_0000;
 const SHORTCUT_META_MASK: u16 = 0b0000_0000_1100_0000;
-const SHORTCUT_ACCELERATOR_MASK: u16 = SHORTCUT_CONTROL_MASK
-    | SHORTCUT_SHIFT_MASK
-    | SHORTCUT_ALT_MASK
-    | SHORTCUT_META_MASK;
+const SHORTCUT_ACCELERATOR_MASK: u16 =
+    SHORTCUT_CONTROL_MASK | SHORTCUT_SHIFT_MASK | SHORTCUT_ALT_MASK | SHORTCUT_META_MASK;
 const SHORTCUT_XKB_CONTROL_MASK: u32 = 1 << 2;
 const SHORTCUT_XKB_META_MASK: u32 = 1 << 6;
 
 #[derive(Default)]
 struct ClipboardShortcutState {
+    windows_text_shortcuts: bool,
     pressed_modifiers: u16,
     forwarded_modifiers: u16,
     pending_modifiers: u16,
     consumed_modifiers: u16,
     pending_snapshot: Option<protocol::KeyboardEvent>,
     active: Option<ActiveShortcut>,
+    released_early: HashSet<u32>,
+    deferred_paste_key: bool,
     action: Option<ClipboardShortcutAction>,
 }
 
@@ -40,23 +41,113 @@ enum ClipboardShortcutAction {
 #[derive(Clone, Copy)]
 struct ActiveShortcut {
     key: u32,
+    target: ShortcutTarget,
     source: ShortcutModifier,
     pending_source: u16,
     consumed_source: u16,
     forwarded_source: u16,
 }
 
-fn translate_clipboard_shortcut(
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ShortcutTarget {
+    key: u32,
+    modifiers: u16,
+}
+
+impl ShortcutTarget {
+    fn new(key: u32, modifier: u32) -> Self {
+        Self {
+            key,
+            modifiers: shortcut_modifier_key(modifier).unwrap().0,
+        }
+    }
+
+    fn xkb_mask(self) -> u32 {
+        let mut mask = 0;
+        for (keys, xkb) in [
+            (SHORTCUT_SHIFT_MASK, 1),
+            (SHORTCUT_CONTROL_MASK, SHORTCUT_XKB_CONTROL_MASK),
+            (SHORTCUT_ALT_MASK, 1 << 3),
+            (SHORTCUT_META_MASK, SHORTCUT_XKB_META_MASK),
+        ] {
+            if self.modifiers & keys != 0 {
+                mask |= xkb;
+            }
+        }
+        mask
+    }
+}
+
+fn translate_keyboard_shortcuts(
     state: &mut ClipboardShortcutState,
     event: protocol::InputEvent,
-    shortcuts: ClipboardShortcuts,
+    settings: &AppSettings,
 ) -> Vec<protocol::InputEvent> {
-    state.translate(event, shortcuts, native_shortcut_modifier())
+    state.windows_text_shortcuts = cfg!(target_os = "macos") && settings.windows_text_shortcuts;
+    state.translate(
+        event,
+        settings.clipboard_shortcuts,
+        native_shortcut_modifier(),
+    )
 }
 
 impl ClipboardShortcutState {
+    fn text_target(&self, key: u32) -> Option<ShortcutTarget> {
+        use input_event::scancode::Linux::*;
+        if !self.windows_text_shortcuts
+            || self.pressed_modifiers & SHORTCUT_CONTROL_MASK == 0
+            || self.pressed_modifiers & (SHORTCUT_META_MASK | SHORTCUT_ALT_MASK) != 0
+        {
+            return None;
+        }
+        let shift = self.pressed_modifiers & SHORTCUT_SHIFT_MASK != 0;
+        let command = |key| ShortcutTarget::new(key, SHORTCUT_LEFT_META);
+        match input_event::scancode::Linux::try_from(key).ok()? {
+            KeyLeft | KeyRight | KeyUp | KeyDown => {
+                Some(ShortcutTarget::new(key, SHORTCUT_LEFT_ALT))
+            }
+            KeyHome => Some(command(KeyUp as u32)),
+            KeyEnd => Some(command(KeyDown as u32)),
+            KeyZ => Some(command(key)),
+            _ if shift => None,
+            KeyA | KeyX | KeyF | KeyB | KeyI | KeyU | KeyK => Some(command(key)),
+            KeyBackspace => Some(ShortcutTarget::new(key, SHORTCUT_LEFT_ALT)),
+            KeyY => {
+                let mut target = command(KeyZ as u32);
+                target.modifiers |= shortcut_modifier_key(SHORTCUT_LEFT_SHIFT).unwrap().0;
+                Some(target)
+            }
+            _ => None,
+        }
+    }
+
     fn take_action(&mut self) -> Option<ClipboardShortcutAction> {
         self.action.take()
+    }
+
+    fn defer_paste(&mut self, events: &mut Vec<protocol::InputEvent>) {
+        self.deferred_paste_key = true;
+        events.retain(|event| {
+            !matches!(
+                event,
+                protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
+                    key: SHORTCUT_KEY_V,
+                    state: 1,
+                    ..
+                })
+            )
+        });
+        if let Some(active) = self.active.take() {
+            debug_assert_eq!(active.key, SHORTCUT_KEY_V);
+            if events.last().is_some_and(|event| matches!(event,
+                protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { key, state: 1, .. })
+                    if shortcut_modifier_key(*key).is_some_and(|(bit, _)| bit == active.target.modifiers)
+            )) {
+                events.pop();
+            }
+            self.consumed_modifiers |=
+                active.pending_source | active.forwarded_source | active.consumed_source;
+        }
     }
 
     fn translate(
@@ -66,17 +157,15 @@ impl ClipboardShortcutState {
         native: ShortcutModifier,
     ) -> Vec<protocol::InputEvent> {
         match event {
-            protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
-                time,
-                key,
-                state,
-            }) => self.translate_key(time, key, state, shortcuts, native),
+            protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { time, key, state }) => {
+                self.translate_key(time, key, state, shortcuts, native)
+            }
             protocol::InputEvent::Keyboard(event @ protocol::KeyboardEvent::Modifiers { .. }) => {
-                self.translate_modifiers(event, native)
+                self.translate_modifiers(event)
             }
             protocol::InputEvent::Pointer(protocol::PointerEvent::Motion { .. }) => vec![event],
             protocol::InputEvent::Pointer(pointer) => {
-                let mut events = self.finish(0, native);
+                let mut events = self.finish(0);
                 events.extend(self.flush_suppressed(0));
                 events.push(protocol::InputEvent::Pointer(pointer));
                 events
@@ -84,11 +173,7 @@ impl ClipboardShortcutState {
         }
     }
 
-    fn translate_modifiers(
-        &mut self,
-        event: protocol::KeyboardEvent,
-        native: ShortcutModifier,
-    ) -> Vec<protocol::InputEvent> {
+    fn translate_modifiers(&mut self, event: protocol::KeyboardEvent) -> Vec<protocol::InputEvent> {
         if let Some(active) = self.active {
             let protocol::KeyboardEvent::Modifiers {
                 depressed,
@@ -101,7 +186,8 @@ impl ClipboardShortcutState {
             };
             return vec![protocol::InputEvent::Keyboard(
                 protocol::KeyboardEvent::Modifiers {
-                    depressed: remap_shortcut_xkb_mask(depressed, active.source, native),
+                    depressed: (depressed & !shortcut_xkb_mask(active.source))
+                        | active.target.xkb_mask(),
                     latched,
                     locked,
                     group,
@@ -124,22 +210,31 @@ impl ClipboardShortcutState {
         native: ShortcutModifier,
     ) -> Vec<protocol::InputEvent> {
         if let Some((bit, modifier)) = shortcut_modifier_key(key) {
-            return self.translate_modifier_key(
-                time, key, state, bit, modifier, shortcuts, native,
-            );
+            return self.translate_modifier_key(time, key, state, bit, modifier, shortcuts, native);
         }
 
-        if self.active.is_some_and(|active| active.key == key) {
+        if key == SHORTCUT_KEY_V && self.deferred_paste_key {
+            self.deferred_paste_key = state != 0;
+            return Vec::new();
+        }
+        if self.released_early.remove(&key) && state == 0 {
+            return Vec::new();
+        }
+        if let Some(active) = self.active.filter(|active| active.key == key) {
             if state == 0 {
-                let mut events = vec![shortcut_key_input(time, key, state)];
-                events.extend(self.finish(time, native));
+                let released = self.finish(time);
+                self.released_early.remove(&key);
+                return released;
+            }
+            return vec![shortcut_key_input(time, active.target.key, state)];
+        }
+
+        let mut events = self.finish(time);
+        if state != 0 {
+            if let Some(target) = self.text_target(key) {
+                events.extend(self.start(time, key, ShortcutModifier::Control, target));
                 return events;
             }
-            return vec![shortcut_key_input(time, key, state)];
-        }
-
-        let mut events = self.finish(time, native);
-        if state != 0 {
             let shortcut = match key {
                 SHORTCUT_KEY_C => Some((shortcuts.copy, ClipboardShortcutAction::Copy)),
                 SHORTCUT_KEY_V => Some((shortcuts.paste, ClipboardShortcutAction::Paste)),
@@ -152,7 +247,8 @@ impl ClipboardShortcutState {
                     self.action = Some(action);
                 }
                 if source != native {
-                    events.extend(self.start(time, key, source, native));
+                    let target = ShortcutTarget::new(key, shortcut_left_modifier_key(native));
+                    events.extend(self.start(time, key, source, target));
                     return events;
                 }
             }
@@ -175,7 +271,7 @@ impl ClipboardShortcutState {
     ) -> Vec<protocol::InputEvent> {
         let active_source = self.active.map(|active| active.source);
         let mut events = if active_source.is_some() && modifier != active_source {
-            self.finish(time, native)
+            self.finish(time)
         } else {
             Vec::new()
         };
@@ -194,6 +290,11 @@ impl ClipboardShortcutState {
                     active.forwarded_source &= !bit;
                 } else if !was_pressed {
                     active.consumed_source |= bit;
+                }
+                if self.pressed_modifiers & shortcut_modifier_mask(active.source) == 0
+                    && !matches!(active.key, SHORTCUT_KEY_C | SHORTCUT_KEY_V)
+                {
+                    events.extend(self.finish(time));
                 }
             }
             return events;
@@ -214,7 +315,9 @@ impl ClipboardShortcutState {
             return events;
         }
 
-        if is_shortcut_candidate(modifier, shortcuts, native) {
+        if is_shortcut_candidate(modifier, shortcuts, native)
+            || self.windows_text_shortcuts && modifier == Some(ShortcutModifier::Control)
+        {
             if self.forwarded_modifiers & bit == 0 {
                 self.pending_modifiers |= bit;
                 return events;
@@ -238,7 +341,7 @@ impl ClipboardShortcutState {
         time: u32,
         key: u32,
         source: ShortcutModifier,
-        native: ShortcutModifier,
+        target: ShortcutTarget,
     ) -> Vec<protocol::InputEvent> {
         let source_mask = self.pressed_modifiers & shortcut_modifier_mask(source);
         let pending_source = self.pending_modifiers & source_mask;
@@ -249,14 +352,11 @@ impl ClipboardShortcutState {
         self.forwarded_modifiers &= !source_mask;
         self.pending_snapshot = None;
         let mut events = shortcut_modifier_events(time, forwarded_source, 0);
-        events.push(shortcut_key_input(
-            time,
-            shortcut_left_modifier_key(native),
-            1,
-        ));
-        events.push(shortcut_key_input(time, key, 1));
+        events.extend(shortcut_modifier_events(time, target.modifiers, 1));
+        events.push(shortcut_key_input(time, target.key, 1));
         self.active = Some(ActiveShortcut {
             key,
+            target,
             source,
             pending_source,
             consumed_source,
@@ -265,20 +365,17 @@ impl ClipboardShortcutState {
         events
     }
 
-    fn finish(&mut self, time: u32, native: ShortcutModifier) -> Vec<protocol::InputEvent> {
+    fn finish(&mut self, time: u32) -> Vec<protocol::InputEvent> {
         let Some(active) = self.active.take() else {
             return Vec::new();
         };
-        let mut events = vec![shortcut_key_input(
-            time,
-            shortcut_left_modifier_key(native),
-            0,
-        )];
+        self.released_early.insert(active.key);
+        let mut events = vec![shortcut_key_input(time, active.target.key, 0)];
+        events.extend(shortcut_modifier_events(time, active.target.modifiers, 0));
         let held = self.pressed_modifiers & shortcut_modifier_mask(active.source);
         let restore = active.forwarded_source & held;
         self.forwarded_modifiers |= restore;
-        self.consumed_modifiers |=
-            (active.pending_source | active.consumed_source) & held;
+        self.consumed_modifiers |= (active.pending_source | active.consumed_source) & held;
         events.extend(shortcut_modifier_events(time, restore, 1));
         events
     }
@@ -301,18 +398,11 @@ impl ClipboardShortcutState {
 
     fn release_all(&mut self) -> Vec<protocol::InputEvent> {
         let mut events = Vec::new();
-        if self.active.take().is_some() {
-            events.push(shortcut_key_input(
-                0,
-                shortcut_left_modifier_key(native_shortcut_modifier()),
-                0,
-            ));
+        if let Some(active) = self.active.take() {
+            events.push(shortcut_key_input(0, active.target.key, 0));
+            events.extend(shortcut_modifier_events(0, active.target.modifiers, 0));
         }
-        events.extend(shortcut_modifier_events(
-            0,
-            self.forwarded_modifiers,
-            0,
-        ));
+        events.extend(shortcut_modifier_events(0, self.forwarded_modifiers, 0));
         events.push(protocol::InputEvent::Keyboard(
             protocol::KeyboardEvent::Modifiers {
                 depressed: 0,
@@ -385,16 +475,6 @@ fn shortcut_key_input(time: u32, key: u32, state: u8) -> protocol::InputEvent {
     protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { time, key, state })
 }
 
-fn remap_shortcut_xkb_mask(
-    depressed: u32,
-    source: ShortcutModifier,
-    native: ShortcutModifier,
-) -> u32 {
-    let source = shortcut_xkb_mask(source);
-    let native = shortcut_xkb_mask(native);
-    (depressed & !source) | native
-}
-
 fn shortcut_xkb_mask(modifier: ShortcutModifier) -> u32 {
     match modifier {
         ShortcutModifier::Control => SHORTCUT_XKB_CONTROL_MASK,
@@ -415,4 +495,9 @@ const fn native_shortcut_modifier() -> ShortcutModifier {
 #[cfg(test)]
 mod tests {
     include!("shortcuts_tests.rs");
+}
+
+#[cfg(test)]
+mod text_shortcut_tests {
+    include!("text_shortcut_tests.rs");
 }

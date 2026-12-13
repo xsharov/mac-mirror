@@ -5,7 +5,6 @@ struct LayoutSwitchState {
     forwarded: u8,
     swallowed: u8,
     controls: u8,
-    windows_delete: WindowsDeleteState,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -26,12 +25,6 @@ const LEFT_CONTROL: u32 = input_event::scancode::Linux::KeyLeftCtrl as u32;
 const RIGHT_CONTROL: u32 = input_event::scancode::Linux::KeyRightCtrl as u32;
 #[cfg(target_os = "macos")]
 const SPACE: u32 = input_event::scancode::Linux::KeySpace as u32;
-#[cfg(any(target_os = "macos", test))]
-const BACKSPACE: u32 = input_event::scancode::Linux::KeyBackspace as u32;
-#[cfg(any(target_os = "macos", test))]
-const DELETE_FORWARD: u32 = input_event::scancode::Linux::KeyDelete as u32;
-#[cfg(any(target_os = "macos", test))]
-const LEFT_META: u32 = input_event::scancode::Linux::KeyLeftMeta as u32;
 #[cfg(target_os = "macos")]
 const SHIFT_MASK: u8 = 0b0011;
 #[cfg(target_os = "macos")]
@@ -41,55 +34,12 @@ const XKB_SHIFT_MASK: u32 = 1 << 0;
 #[cfg(target_os = "macos")]
 const XKB_ALT_MASK: u32 = 1 << 3;
 
-#[cfg(any(target_os = "macos", test))]
-#[derive(Default)]
-struct WindowsDeleteState {
-    pressed: bool,
-}
-
-#[cfg(any(target_os = "macos", test))]
-impl WindowsDeleteState {
-    fn translate(&mut self, event: protocol::InputEvent) -> Option<Vec<protocol::InputEvent>> {
-        let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key {
-            time,
-            key: DELETE_FORWARD,
-            state,
-        }) = event
-        else {
-            return None;
-        };
-        if state != 0 {
-            if self.pressed {
-                return Some(Vec::new());
-            }
-            self.pressed = true;
-            return Some(vec![
-                key_input(time, LEFT_META, 1),
-                key_input(time, BACKSPACE, 1),
-            ]);
-        }
-        if !self.pressed {
-            return Some(Vec::new());
-        }
-        self.pressed = false;
-        Some(vec![
-            key_input(time, BACKSPACE, 0),
-            key_input(time, LEFT_META, 0),
-        ])
-    }
-}
-
 #[cfg(target_os = "macos")]
 fn translate_layout_input(
     state: &mut LayoutSwitchState,
     event: protocol::InputEvent,
     enabled: bool,
 ) -> Vec<protocol::InputEvent> {
-    if let Some(delete_events) = state.windows_delete.translate(event) {
-        let mut events = state.flush_pending();
-        events.extend(delete_events);
-        return events;
-    }
     if !enabled {
         let mut events = state.flush_pending();
         events.push(event);
@@ -208,12 +158,7 @@ impl LayoutSwitchState {
         events
     }
 
-    fn release_candidate(
-        &mut self,
-        time: u32,
-        key: u32,
-        bit: u8,
-    ) -> Vec<protocol::InputEvent> {
+    fn release_candidate(&mut self, time: u32, key: u32, bit: u8) -> Vec<protocol::InputEvent> {
         if self.swallowed & bit != 0 {
             self.swallowed &= !bit;
             if self.swallowed & SHIFT_MASK != 0 && self.swallowed & ALT_MASK != 0 {
@@ -305,7 +250,7 @@ fn candidate_keys() -> [(u32, u8); 4] {
     ]
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn key_input(time: u32, key: u32, state: u8) -> protocol::InputEvent {
     protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { time, key, state })
 }
@@ -318,64 +263,4 @@ fn layout_shortcut(time: u32) -> [protocol::InputEvent; 4] {
         key_input(time, SPACE, 0),
         key_input(time, LEFT_CONTROL, 0),
     ]
-}
-
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-
-    #[test]
-    fn windows_delete_maps_to_macos_command_backspace() {
-        let mut state = WindowsDeleteState::default();
-
-        assert_eq!(
-            state.translate(key_input(10, DELETE_FORWARD, 1)),
-            Some(vec![
-                key_input(10, LEFT_META, 1),
-                key_input(10, BACKSPACE, 1),
-            ])
-        );
-        assert_eq!(
-            state.translate(key_input(20, DELETE_FORWARD, 0)),
-            Some(vec![
-                key_input(20, BACKSPACE, 0),
-                key_input(20, LEFT_META, 0),
-            ])
-        );
-    }
-
-    #[test]
-    fn windows_delete_repeat_keeps_one_active_shortcut() {
-        let mut state = WindowsDeleteState::default();
-
-        assert_eq!(
-            state.translate(key_input(10, DELETE_FORWARD, 1)),
-            Some(vec![
-                key_input(10, LEFT_META, 1),
-                key_input(10, BACKSPACE, 1),
-            ])
-        );
-        assert_eq!(
-            state.translate(key_input(11, DELETE_FORWARD, 1)),
-            Some(Vec::new())
-        );
-        assert_eq!(
-            state.translate(key_input(20, DELETE_FORWARD, 0)),
-            Some(vec![
-                key_input(20, BACKSPACE, 0),
-                key_input(20, LEFT_META, 0),
-            ])
-        );
-    }
-
-    #[test]
-    fn windows_delete_state_ignores_other_keys_and_unmatched_release() {
-        let mut state = WindowsDeleteState::default();
-
-        assert_eq!(state.translate(key_input(10, BACKSPACE, 1)), None);
-        assert_eq!(
-            state.translate(key_input(20, DELETE_FORWARD, 0)),
-            Some(Vec::new())
-        );
-    }
 }

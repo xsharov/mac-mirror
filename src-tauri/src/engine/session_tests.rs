@@ -1,6 +1,9 @@
 use super::*;
 use tempfile::tempdir;
 
+#[path = "media_tests.rs"]
+mod media_tests;
+
 fn test_engine(path: &std::path::Path, peers: Vec<PeerConfig>) -> Engine {
     let settings = AppSettings {
         peers,
@@ -31,19 +34,42 @@ async fn failed_saves_keep_the_running_configuration_intact() {
     );
     assert!(
         engine
-            .update_settings(
-                "changed".into(),
-                3000,
-                false,
-                ClipboardShortcuts::default(),
-                false,
-                false,
-            )
+            .update_settings(crate::SettingsRequest {
+                device_name: "changed".into(),
+                listen_port: 3000,
+                clipboard_enabled: false,
+                clipboard_shortcuts: ClipboardShortcuts::default(),
+                windows_layout_switch: false,
+                linear_mouse_movement: false,
+                mirror_media_keys: true,
+                windows_text_shortcuts: true,
+                windows_russian_layout: true,
+            })
             .await
             .is_err()
     );
     assert_eq!(engine.settings, before);
     assert_eq!(engine.snapshot.settings, before);
+}
+
+#[tokio::test]
+async fn keyboard_settings_flow_from_the_ui_to_the_engine_and_disk() {
+    let directory = tempdir().unwrap();
+    let mut engine = test_engine(&directory.path().join("config.json"), vec![]);
+    let mut payload = serde_json::json!({
+        "deviceName": "Desk", "listenPort": 4242, "clipboardEnabled": true
+    });
+    for enabled in [false, true, false] {
+        let request = serde_json::from_value(payload.clone()).unwrap();
+        engine.update_settings(request).await.unwrap();
+        assert_eq!(engine.snapshot.settings.mirror_media_keys, enabled);
+        assert_eq!(engine.snapshot.settings.windows_text_shortcuts, enabled);
+        assert_eq!(engine.snapshot.settings.windows_russian_layout, enabled);
+        assert_eq!(engine.store.load().unwrap(), engine.snapshot.settings);
+        payload["mirrorMediaKeys"] = serde_json::json!(!enabled);
+        payload["windowsTextShortcuts"] = serde_json::json!(!enabled);
+        payload["windowsRussianLayout"] = serde_json::json!(!enabled);
+    }
 }
 
 #[test]
@@ -127,6 +153,7 @@ async fn inbound(device_id: DeviceId, udp_port: u16) -> (TcpStream, NetworkEvent
                 device_id,
                 device_name: "remote".into(),
                 udp_port,
+                accepts_media_keys: false,
             },
             address,
             writer,
@@ -287,9 +314,10 @@ async fn udp_reception_keeps_running_while_mac_emulation_is_blocked() {
             let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let (tx, mut rx) = tokio_mpsc::channel(64);
             let task = spawn_udp_receiver(receiver, tx.clone());
-            let service = EmulationService::start(Some(input_emulation::Backend::Dummy), true, tx)
-                .await
-                .unwrap();
+            let service =
+                EmulationService::start(Some(input_emulation::Backend::Dummy), true, false, tx)
+                    .await
+                    .unwrap();
             let (entered, paused) = oneshot::channel();
             let (resume, wait) = mpsc::channel();
             service
@@ -345,6 +373,7 @@ async fn mac_pointer_returns_to_windows_without_a_native_capture_event() {
                 EmulationService::start(
                     Some(input_emulation::Backend::Dummy),
                     true,
+                    false,
                     engine.event_tx.clone(),
                 )
                 .await

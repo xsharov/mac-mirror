@@ -16,10 +16,18 @@ mod macos_pointer;
 #[cfg(any(target_os = "macos", test))]
 mod motion_queue;
 mod motion_timing;
+#[cfg(any(windows, target_os = "macos", test))]
+mod playback;
 #[cfg(any(target_os = "macos", test))]
 mod pointer_motion;
+#[cfg(any(target_os = "macos", test))]
+mod russian_keys;
+#[cfg(any(target_os = "macos", test))]
+mod special_keys;
 #[cfg(windows)]
 mod wake;
+#[cfg(windows)]
+mod windows_media;
 use admission::{AdmissionLimiter, AdmissionPermit, pending_has_capacity};
 use input_capture::{CaptureEvent, CaptureHandle, InputCapture};
 use input_emulation::{EmulationHandle, InputEmulation};
@@ -106,15 +114,7 @@ pub(crate) enum EngineCommand {
     RemovePeer(DeviceId, Sender<Result<(), String>>),
     Approve(uuid::Uuid, Sender<Result<(), String>>),
     Reject(uuid::Uuid, Sender<Result<(), String>>),
-    UpdateSettings {
-        device_name: String,
-        listen_port: u16,
-        clipboard_enabled: bool,
-        clipboard_shortcuts: ClipboardShortcuts,
-        windows_layout_switch: bool,
-        linear_mouse_movement: bool,
-        reply: Sender<Result<(), String>>,
-    },
+    UpdateSettings(crate::SettingsRequest, Sender<Result<(), String>>),
     CancelFileTransfer(String, Sender<Result<(), String>>),
     OpenFileShelf(String, Sender<Result<(), String>>),
     AttachFileBridge(tauri::AppHandle, Sender<Result<(), String>>),
@@ -221,6 +221,8 @@ struct Connection {
     key_id: DeviceId,
     remote_device_id: DeviceId,
     remote_device_name: String,
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    accepts_media_keys: bool,
     outbound: bool,
     address: SocketAddr,
     udp_address: SocketAddr,
@@ -252,6 +254,8 @@ enum NetworkEvent {
     },
     ConnectResult(DeviceId, tokio::task::Id, Result<Connection, ConnectError>),
     Wire(DeviceId, SessionId, WireMessage),
+    #[cfg(any(windows, test))]
+    LocalMediaKey(protocol::PlaybackKey),
     Disconnected(DeviceId, SessionId, String),
     Input(SocketAddr, InputDatagram, std::time::Instant),
     #[cfg(any(target_os = "macos", test))]
@@ -289,6 +293,7 @@ struct Hello {
     device_id: DeviceId,
     device_name: String,
     udp_port: u16,
+    accepts_media_keys: bool,
 }
 
 struct PendingConnection {
@@ -334,6 +339,8 @@ struct Engine {
     #[cfg(target_os = "macos")]
     capture_displays: Vec<pointer_motion::Bounds>,
     emulation: Option<EmulationService>,
+    #[cfg(target_os = "macos")]
+    playback_tx: Option<mpsc::SyncSender<protocol::PlaybackKey>>,
     clipboard: Option<ClipboardService>,
     file_bridge: Option<FileBridge>,
     connections: HashMap<DeviceId, Connection>,

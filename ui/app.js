@@ -31,6 +31,9 @@
     pasteShortcutInput: byId("pasteShortcutInput"),
     windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
     linearMouseMovementInput: byId("linearMouseMovementInput"),
+    mirrorMediaKeysInput: byId("mirrorMediaKeysInput"),
+    windowsTextShortcutsInput: byId("windowsTextShortcutsInput"),
+    windowsRussianLayoutInput: byId("windowsRussianLayoutInput"),
     monitorBindings: byId("monitorBindings"),
     monitorList: byId("monitorList"),
     refreshMonitorsButton: byId("refreshMonitorsButton"),
@@ -83,7 +86,11 @@
     const parsed = Number(input);
     return Number.isFinite(parsed) ? parsed : null;
   };
-  const defaultShortcutModifier = /mac/i.test(navigator.platform || navigator.userAgent) ? "meta" : "control";
+  byId("windowsKeyboardSettings").hidden = !/^win/i.test(navigator.platform);
+  const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+  byId("windowsTextShortcutsSetting").hidden = !isMac;
+  byId("windowsRussianLayoutSetting").hidden = !isMac;
+  const defaultShortcutModifier = isMac ? "meta" : "control";
   const shortcutModifier = (input) => input === "meta" ? "meta" : input === "control" ? "control" : defaultShortcutModifier;
   const slug = (input) => text(input).replace(/([a-z])([A-Z])/g, "$1-$2").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
   const humanize = (input) => text(input, "Disconnected").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -158,7 +165,10 @@
           paste: shortcutModifier(value(clipboardShortcuts, "paste"))
         },
         windowsLayoutSwitch: value(settings, "windowsLayoutSwitch", "windows_layout_switch") !== false,
-        linearMouseMovement: value(settings, "linearMouseMovement", "linear_mouse_movement") !== false
+        linearMouseMovement: value(settings, "linearMouseMovement", "linear_mouse_movement") !== false,
+        mirrorMediaKeys: value(settings, "mirrorMediaKeys", "mirror_media_keys") === true,
+        windowsTextShortcuts: value(settings, "windowsTextShortcuts", "windows_text_shortcuts") === true,
+        windowsRussianLayout: value(settings, "windowsRussianLayout", "windows_russian_layout") === true
       },
       peers: asArray(value(snapshot, "peers") || value(settings, "peers")).map(normalizePeer),
       approvals: asArray(value(snapshot, "pendingApprovals", "pending_approvals", "approvals")).map(normalizeApproval),
@@ -314,6 +324,9 @@
     elements.pasteShortcutInput.value = settings.clipboardShortcuts.paste;
     elements.windowsLayoutSwitchInput.checked = settings.windowsLayoutSwitch;
     elements.linearMouseMovementInput.checked = settings.linearMouseMovement;
+    elements.mirrorMediaKeysInput.checked = settings.mirrorMediaKeys;
+    elements.windowsTextShortcutsInput.checked = settings.windowsTextShortcuts;
+    elements.windowsRussianLayoutInput.checked = settings.windowsRussianLayout;
   }
 
   function renderMonitors() {
@@ -427,7 +440,10 @@
         paste: elements.pasteShortcutInput.value
       },
       windowsLayoutSwitch: elements.windowsLayoutSwitchInput.checked,
-      linearMouseMovement: elements.linearMouseMovementInput.checked
+      linearMouseMovement: elements.linearMouseMovementInput.checked,
+      mirrorMediaKeys: elements.mirrorMediaKeysInput.checked,
+      windowsTextShortcuts: elements.windowsTextShortcutsInput.checked,
+      windowsRussianLayout: elements.windowsRussianLayoutInput.checked
     };
     try {
       await action(event.submitter, () => call("update_settings", { request }), "Settings saved; service restarted");

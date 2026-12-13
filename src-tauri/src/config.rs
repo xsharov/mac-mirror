@@ -148,6 +148,38 @@ mod tests {
     }
 
     #[test]
+    fn optional_keyboard_features_default_off_for_new_and_existing_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(CONFIG_FILE_NAME);
+        let mut store = ConfigStore::new(&path);
+        let settings = store.load_or_create().unwrap();
+        assert!(!settings.mirror_media_keys);
+        assert!(!settings.windows_text_shortcuts);
+        assert!(!settings.windows_russian_layout);
+        let mut legacy = serde_json::to_value(&settings).unwrap();
+        let fields = legacy.as_object_mut().unwrap();
+        fields.remove("mirrorMediaKeys");
+        fields.remove("windowsTextShortcuts");
+        fields.remove("windowsRussianLayout");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let mut migrated = store.load().unwrap();
+        assert_eq!(migrated, settings);
+        for (media, text, russian) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+            (false, false, false),
+        ] {
+            migrated.mirror_media_keys = media;
+            migrated.windows_text_shortcuts = text;
+            migrated.windows_russian_layout = russian;
+            store.save(&migrated).unwrap();
+            assert_eq!(store.load().unwrap(), migrated);
+        }
+    }
+
+    #[test]
     fn linear_mouse_movement_defaults_on_and_preserves_an_explicit_opt_out() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(CONFIG_FILE_NAME);

@@ -150,6 +150,7 @@ impl EmulationService {
     async fn start(
         backend: Option<input_emulation::Backend>,
         linear_mouse_movement: bool,
+        #[cfg(target_os = "macos")] windows_russian_layout: bool,
         #[cfg(target_os = "macos")] event_tx: tokio_mpsc::Sender<NetworkEvent>,
     ) -> Result<Self, String> {
         #[cfg(not(target_os = "macos"))]
@@ -183,6 +184,10 @@ impl EmulationService {
             };
             let _ = ready.send(Ok(()));
             let mut handles = HashSet::new();
+            #[cfg(target_os = "macos")]
+            let mut special = special_keys::SpecialKeys::default();
+            #[cfg(target_os = "macos")]
+            let mut russian = russian_keys::RussianKeys::default();
 
             loop {
                 #[cfg(target_os = "macos")]
@@ -243,12 +248,26 @@ impl EmulationService {
                             })
                         );
                         #[cfg(target_os = "macos")]
-                        let (handled, mut failed) = match pointer.consume(event, request_rx.path())
-                        {
+                        let result = match event {
+                            input_event::Event::Keyboard(_) => special
+                                .consume(event, special_keys::perform)
+                                .and_then(|handled| {
+                                    if !handled && windows_russian_layout {
+                                        russian.consume(event)
+                                    } else {
+                                        Ok(handled)
+                                    }
+                                }),
+                            input_event::Event::Pointer(_) => {
+                                pointer.consume(event, request_rx.path())
+                            }
+                        };
+                        #[cfg(target_os = "macos")]
+                        let (handled, mut failed) = match result {
                             Ok(handled) => (handled, false),
                             Err(error) => {
                                 diagnostics::count(Counter::EmulationErrors);
-                                log::error!("mouse emulation failed: {error}");
+                                log::error!("native input emulation failed: {error}");
                                 (true, true)
                             }
                         };
@@ -278,7 +297,11 @@ impl EmulationService {
                     EmulationRequest::Destroy(handle, reply) => {
                         handles.remove(&handle);
                         #[cfg(target_os = "macos")]
-                        pointer.release();
+                        {
+                            special = special_keys::SpecialKeys::default();
+                            russian = russian_keys::RussianKeys::default();
+                            pointer.release();
+                        }
                         emulation.destroy(handle).await;
                         let _ = reply.send(());
                     }

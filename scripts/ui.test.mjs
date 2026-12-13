@@ -19,6 +19,7 @@ function fixture(role, phase) {
   const issues = [];
   const calls = [];
   let copied;
+  Object.defineProperty(navigator, "platform", { value: role === "receiver" ? "Win32" : "MacIntel" });
   Object.defineProperty(navigator, "clipboard", { value: { writeText: async (value) => { copied = value; } } });
   const permissions = {
     macos: role === "sender", accessibility: true,
@@ -49,12 +50,18 @@ function fixture(role, phase) {
       id: "copy", direction: "outgoing", trigger: "clipboard", status: "preparing", displayName: "Preparing"
     }]
   };
+  if (role === "receiver" && innerWidth >= 1000) snapshot.settings.mirrorMediaKeys = true;
+  if (role === "sender" && innerWidth >= 1000) snapshot.settings.windowsTextShortcuts = true;
+  if (role === "sender" && innerWidth < 1000) snapshot.settings.windowsRussianLayout = true;
   window.addEventListener("error", (e) => issues.push(e.message));
   window.addEventListener("unhandledrejection", (e) => issues.push(String(e.reason)));
   window.__TAURI__ = { core: { invoke: async (name, args) => {
     calls.push({ name, args });
     switch (name) {
       case "get_snapshot": return snapshot;
+      case "update_settings":
+        snapshot.settings = { ...args.request };
+        return;
       case "get_permissions":
         if (failInitial) throw new Error("Permission check failed");
         if (delayedRead) return delayedRead;
@@ -295,6 +302,34 @@ function fixture(role, phase) {
         check(calls.filter(({name}) => name === "check_app_update").length === 2, "Update check missing");
       }
       reachable("#settingsForm button");
+      check(find("#windowsKeyboardSettings").hidden === (role !== "receiver"), "Windows shortcuts on the wrong platform");
+      check(find("#windowsTextShortcutsSetting").hidden === (role !== "sender"), "Text shortcuts on the wrong platform");
+      check(find("#windowsRussianLayoutSetting").hidden === (role !== "sender"), "Russian PC layout on the wrong platform");
+      const option = role === "receiver" ? "mirrorMediaKeys" : "windowsTextShortcuts";
+      const input = find("#" + option + "Input");
+      const initiallyEnabled = innerWidth >= 1000;
+      check(input.checked === initiallyEnabled, "Incorrect initial " + option);
+      await click('label[for="' + option + 'Input"]');
+      check(input.checked !== initiallyEnabled, "Switch did not change " + option);
+      if (role === "receiver") {
+        reachable("#printScreenHint");
+        check(find("#printScreenHint").textContent.includes("Cmd+Backspace"), "Missing Del shortcut");
+      } else {
+        const hint = find("#windowsTextShortcutsSetting").textContent;
+        check(hint.includes("Ctrl+A") && hint.includes("Ctrl+arrows") && hint.includes("Shift"), "Incomplete text shortcut hint");
+        check(find("#windowsRussianLayoutInput").checked === !initiallyEnabled, "Incorrect initial Russian PC layout");
+        await click('label[for="windowsRussianLayoutInput"]');
+        check(find("#windowsRussianLayoutInput").checked === initiallyEnabled, "Russian PC layout did not change");
+      }
+      await click('#settingsForm button[type="submit"]');
+      const saved = calls.find(({name}) => name === "update_settings")?.args.request;
+      check(saved?.[option] === !initiallyEnabled, "Setting was not saved " + option);
+      check(saved?.linearMouseMovement && saved?.clipboardEnabled, "Other input preferences changed");
+      check(input.checked !== initiallyEnabled, "Snapshot reset the saved " + option);
+      if (role === "sender") {
+        check(saved?.windowsRussianLayout === initiallyEnabled, "Russian PC layout was not saved");
+        check(find("#windowsRussianLayoutInput").checked === initiallyEnabled, "Snapshot reset Russian PC layout");
+      }
       reachable("#saveDiagnosticsButton");
       const timings = find("#diagnosticsMetrics").textContent;
       check(timings.includes("Network jitter") === (role === "sender"), "Incorrect mouse diagnostics for this platform");

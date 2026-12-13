@@ -232,6 +232,24 @@
               </div>
               <label class="toggle-row" for="windowsLayoutSwitchInput"><span><strong>Windows layout switching</strong><small>Alt+Shift also switches macOS.</small></span><span class="switch"><input id="windowsLayoutSwitchInput" name="windowsLayoutSwitch" type="checkbox" checked><span></span></span></label>
               <label class="toggle-row" for="linearMouseMovementInput"><span><strong>Linear mouse movement</strong><small>No extra acceleration on Mac.</small></span><span class="switch"><input id="linearMouseMovementInput" name="linearMouseMovement" type="checkbox" checked><span></span></span></label>
+              <label class="toggle-row" id="windowsTextShortcutsSetting" for="windowsTextShortcutsInput" hidden>
+                <span><strong>Windows text shortcuts</strong><small>Use Ctrl+A, X and Z as Command shortcuts. Ctrl+arrows moves by word or paragraph. Hold Shift to select. Copy and paste keep their own settings.</small></span>
+                <span class="switch"><input id="windowsTextShortcutsInput" name="windowsTextShortcuts" type="checkbox"><span></span></span>
+              </label>
+              <label class="toggle-row" id="windowsRussianLayoutSetting" for="windowsRussianLayoutInput" hidden>
+                <span><strong>Russian PC layout</strong><small>Use Windows punctuation and symbols when typing in Russian on the Mac.</small></span>
+                <span class="switch"><input id="windowsRussianLayoutInput" name="windowsRussianLayout" type="checkbox"><span></span></span>
+              </label>
+              <div id="windowsKeyboardSettings" hidden>
+                <label class="toggle-row" for="mirrorMediaKeysInput">
+                  <span><strong>Mirror media keys to Mac</strong><small>While using Windows, Play/Pause, Previous, Next and Stop also control the connected Mac. Volume stays local.</small></span>
+                  <span class="switch"><input id="mirrorMediaKeysInput" name="mirrorMediaKeys" type="checkbox"><span></span></span>
+                </label>
+                <div class="shortcut-settings shortcut-settings-heading" id="printScreenHint">
+                  <strong>Print Screen</strong><small>While controlling the Mac, press Print Screen and select an area to copy it to the Mac clipboard.</small>
+                  <small>Del sends Cmd+Backspace to the Mac.</small>
+                </div>
+              </div>
               <button class="button button-primary button-full" type="submit">Save and restart</button>
             </form>
             <div id="startupSetting" hidden>

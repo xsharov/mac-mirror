@@ -203,15 +203,18 @@ impl Engine {
         Ok(())
     }
 
-    async fn update_settings(
-        &mut self,
-        device_name: String,
-        listen_port: u16,
-        clipboard_enabled: bool,
-        clipboard_shortcuts: ClipboardShortcuts,
-        windows_layout_switch: bool,
-        linear_mouse_movement: bool,
-    ) -> Result<(), String> {
+    async fn update_settings(&mut self, request: crate::SettingsRequest) -> Result<(), String> {
+        let crate::SettingsRequest {
+            device_name,
+            listen_port,
+            clipboard_enabled,
+            clipboard_shortcuts,
+            windows_layout_switch,
+            linear_mouse_movement,
+            mirror_media_keys,
+            windows_text_shortcuts,
+            windows_russian_layout,
+        } = request;
         if listen_port == 0 {
             return Err("listen port must be between 1 and 65535".to_owned());
         }
@@ -223,6 +226,9 @@ impl Engine {
             clipboard_shortcuts,
             windows_layout_switch,
             linear_mouse_movement,
+            mirror_media_keys,
+            windows_text_shortcuts,
+            windows_russian_layout,
             ..self.settings.clone()
         };
         self.persist(&settings)?;
