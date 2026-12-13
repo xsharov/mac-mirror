@@ -143,7 +143,7 @@ async fn print_screen_uses_the_active_reliable_channel_and_playback_needs_no_aud
             let mut fired = false;
             special_keys::SpecialKeys::default()
                 .consume(press, |action| {
-                    fired = matches!(action, special_keys::Action::CopyRegion);
+                    fired = matches!(action, special_keys::Action::ScreenshotToolbar);
                     Ok(())
                 })
                 .unwrap();

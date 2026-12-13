@@ -313,6 +313,8 @@ function fixture(role, phase) {
       check(input.checked !== initiallyEnabled, "Switch did not change " + option);
       if (role === "receiver") {
         reachable("#printScreenHint");
+        const screenshotHint = find("#printScreenHint").textContent;
+        check(screenshotHint.includes("Screenshot toolbar") && screenshotHint.includes("Clipboard") && screenshotHint.includes("Capture"), "Missing Mac Screenshot instructions");
         check(find("#printScreenHint").textContent.includes("Cmd+Backspace"), "Missing Del shortcut");
       } else {
         const hint = find("#windowsTextShortcutsSetting").textContent;

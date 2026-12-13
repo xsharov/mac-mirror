@@ -4,7 +4,7 @@ use super::protocol::PlaybackKey;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
-    CopyRegion,
+    ScreenshotToolbar,
     CommandBackspace,
     Playback(PlaybackKey),
 }
@@ -12,7 +12,7 @@ pub(super) enum Action {
 impl Action {
     pub(super) fn from_key(key: u32) -> Option<Self> {
         match Linux::try_from(key).ok()? {
-            Linux::KeySysrq => Some(Self::CopyRegion),
+            Linux::KeySysrq => Some(Self::ScreenshotToolbar),
             Linux::KeyDelete => Some(Self::CommandBackspace),
             Linux::KeyPrevioussong => Some(Self::Playback(PlaybackKey::Previous)),
             Linux::KeyPlaypause => Some(Self::Playback(PlaybackKey::PlayPause)),
@@ -24,7 +24,7 @@ impl Action {
 
     fn bit(self) -> u8 {
         match self {
-            Self::CopyRegion => 1 << 4,
+            Self::ScreenshotToolbar => 1 << 4,
             Self::CommandBackspace => 1 << 5,
             Self::Playback(key) => 1 << (key as u8),
         }
@@ -63,7 +63,7 @@ impl SpecialKeys {
 pub(super) fn perform(action: Action) -> Result<(), String> {
     match action {
         Action::Playback(command) => crate::audio::execute_playback(command),
-        Action::CopyRegion | Action::CommandBackspace => {
+        Action::ScreenshotToolbar | Action::CommandBackspace => {
             for event in shortcut(action)? {
                 event.post(core_graphics::event::CGEventTapLocation::HID);
             }
@@ -78,14 +78,12 @@ fn shortcut(action: Action) -> Result<[core_graphics::event::CGEvent; 2], String
         event::{CGEvent, CGEventFlags},
         event_source::{CGEventSource, CGEventSourceStateID},
     };
-    const ANSI_4: u16 = 0x15;
+    const ANSI_5: u16 = 0x17;
     const BACKSPACE: u16 = 0x33;
     let (key, flags) = match action {
-        Action::CopyRegion => (
-            ANSI_4,
-            CGEventFlags::CGEventFlagCommand
-                | CGEventFlags::CGEventFlagControl
-                | CGEventFlags::CGEventFlagShift,
+        Action::ScreenshotToolbar => (
+            ANSI_5,
+            CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift,
         ),
         Action::CommandBackspace => (BACKSPACE, CGEventFlags::CGEventFlagCommand),
         Action::Playback(_) => return Err("unsupported keyboard shortcut".into()),
@@ -119,7 +117,7 @@ mod tests {
     fn extended_windows_keys_fire_only_on_a_fresh_press() {
         let mut keys = SpecialKeys::default();
         for (code, expected) in [
-            (0xe037, Action::CopyRegion),
+            (0xe037, Action::ScreenshotToolbar),
             (0xe053, Action::CommandBackspace),
             (0xe010, Action::Playback(PlaybackKey::Previous)),
             (0xe019, Action::Playback(PlaybackKey::Next)),
@@ -161,21 +159,19 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn region_selection_posts_only_digit_four_with_clipboard_modifiers() {
+    fn print_screen_opens_the_system_screenshot_toolbar_with_shift_command_five() {
         use core_graphics::event::{CGEventFlags, CGEventType, EventField};
-        let [down, up] = shortcut(Action::CopyRegion).unwrap();
+        let [down, up] = shortcut(Action::ScreenshotToolbar).unwrap();
         assert!(matches!(down.get_type(), CGEventType::KeyDown));
         assert!(matches!(up.get_type(), CGEventType::KeyUp));
         for event in [down, up] {
             assert_eq!(
                 event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE),
-                21
+                0x17
             );
             assert_eq!(
                 event.get_flags(),
-                CGEventFlags::CGEventFlagCommand
-                    | CGEventFlags::CGEventFlagControl
-                    | CGEventFlags::CGEventFlagShift
+                CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift
             );
         }
     }
