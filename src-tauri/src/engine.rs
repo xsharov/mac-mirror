@@ -20,6 +20,8 @@ mod motion_timing;
 mod playback;
 #[cfg(any(target_os = "macos", test))]
 mod pointer_motion;
+#[cfg(any(windows, target_os = "macos"))]
+mod priority;
 #[cfg(any(target_os = "macos", test))]
 mod russian_keys;
 #[cfg(any(target_os = "macos", test))]
@@ -199,6 +201,8 @@ fn engine_thread(
     command_rx: Receiver<EngineCommand>,
     ready_tx: mpsc::SyncSender<Result<(), String>>,
 ) {
+    #[cfg(any(windows, target_os = "macos"))]
+    priority::configure_engine();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

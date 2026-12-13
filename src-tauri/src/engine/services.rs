@@ -312,6 +312,7 @@ impl EmulationService {
         thread::Builder::new()
             .name("mac-mirror-emulation".into())
             .spawn(move || {
+                priority::configure_interactive("emulation");
                 match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
