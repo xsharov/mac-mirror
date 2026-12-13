@@ -5,7 +5,9 @@ use super::super::motion_timing::source_interval;
 const BASE_DELAY: Duration = Duration::from_millis(2);
 const NORMAL_LIMIT: Duration = Duration::from_millis(6);
 const RECOVERY_LIMIT: Duration = Duration::from_millis(10);
-pub(super) const BURST_LIMIT: Duration = Duration::from_millis(17);
+const BRIEF_STALL_LIMIT: Duration = Duration::from_millis(17);
+pub(super) const BURST_LIMIT: Duration = Duration::from_millis(25);
+const STALL_WINDOW: Duration = Duration::from_millis(700);
 const STALL: Duration = Duration::from_millis(8);
 const MAX_GAP: Duration = Duration::from_millis(125);
 const BASELINE_WINDOW: Duration = Duration::from_millis(100);
@@ -24,6 +26,7 @@ pub(super) struct MotionClock {
     delay: Duration,
     floor: Option<(Instant, Duration)>,
     last_stall: Option<Instant>,
+    consecutive_stalls: u8,
 }
 
 impl MotionClock {
@@ -35,6 +38,7 @@ impl MotionClock {
             self.delay = BASE_DELAY;
             self.floor = None;
             self.last_stall = None;
+            self.consecutive_stalls = 0;
             self.previous = Some(Sample {
                 time,
                 arrival,
@@ -53,19 +57,33 @@ impl MotionClock {
             self.floor = None;
         }
         let gap = arrival.saturating_duration_since(previous.arrival);
-        if gap.saturating_sub(step) > STALL
-            && late > STALL
-            && self
-                .last_stall
-                .replace(arrival)
-                .is_some_and(|at| arrival.saturating_duration_since(at) < MAX_GAP)
-        {
-            self.delay = self.delay.max(late.min(BURST_LIMIT));
+        let since_stall = self
+            .last_stall
+            .map(|last| arrival.saturating_duration_since(last));
+        if since_stall.is_some_and(|age| age >= STALL_WINDOW) {
+            self.last_stall = None;
+            self.consecutive_stalls = 0;
+        }
+        if gap.saturating_sub(step) > STALL && late > STALL {
+            self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
+            if self.consecutive_stalls >= 3 {
+                self.delay = self.delay.max(late.min(BURST_LIMIT));
+            } else if since_stall.is_some_and(|age| age < MAX_GAP) {
+                self.delay = self.delay.max(late.min(BRIEF_STALL_LIMIT));
+            }
+            self.last_stall = Some(arrival);
         }
         self.delay = if late > self.delay && self.delay < NORMAL_LIMIT {
             (self.delay + step.min(Duration::from_micros(500))).min(NORMAL_LIMIT)
         } else {
-            self.delay.saturating_sub(step / 50).max(BASE_DELAY)
+            let decay = if self.consecutive_stalls >= 3 {
+                75
+            } else if self.last_stall.is_none() && self.delay > NORMAL_LIMIT {
+                10
+            } else {
+                50
+            };
+            self.delay.saturating_sub(step / decay).max(BASE_DELAY)
         };
         let target = earliest + self.delay;
         let debt = (previous.due + step).saturating_duration_since(target);
@@ -107,6 +125,48 @@ mod tests {
         assert_eq!(clock.schedule(0, start + ms(1052)), start + ms(1052));
         assert_eq!(clock.schedule(2, start + ms(1053)), start + ms(1053));
         assert_eq!(clock.schedule(3, start + ms(1300)), start + ms(1300));
+    }
+
+    #[test]
+    fn only_a_series_of_stalls_raises_the_buffer_and_idle_input_resets_it() {
+        let start = Instant::now();
+        let mut clock = MotionClock::default();
+        for n in 0..=560u32 {
+            let time = n + 1;
+            let tick = u64::from(n);
+            let mut arrived = tick;
+            for pause in [20, 260, 500] {
+                if (pause..pause + 40).contains(&tick) {
+                    arrived = pause + 40;
+                }
+            }
+            let at = start + ms(arrived);
+            let due = clock.schedule(time, at);
+            assert!(due >= at && due <= at + BURST_LIMIT);
+            if n < 500 {
+                assert!(clock.delay <= BRIEF_STALL_LIMIT);
+            }
+        }
+        assert!(clock.delay > BRIEF_STALL_LIMIT);
+        let resume = start + ms(750);
+        assert_eq!(clock.schedule(751, resume), resume);
+        assert_eq!(clock.delay, BASE_DELAY);
+        assert_eq!(clock.consecutive_stalls, 0);
+    }
+
+    #[test]
+    fn stable_delivery_returns_to_base_delay_after_sustained_jitter() {
+        let start = Instant::now();
+        let mut clock = MotionClock::default();
+        for n in 0..256u32 {
+            clock.schedule(n + 1, start + ms(u64::from(n / 32) * 32));
+        }
+        assert!(clock.delay > BRIEF_STALL_LIMIT);
+        for n in 256..2000u32 {
+            clock.schedule(n + 1, start + ms(u64::from(n)));
+        }
+        assert_eq!(clock.delay, BASE_DELAY);
+        assert_eq!(clock.consecutive_stalls, 0);
     }
 
     #[test]
