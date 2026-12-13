@@ -64,7 +64,9 @@ function fixture(role, phase) {
         if (failRequest) throw new Error("Permission request failed");
         return { ...permissions };
       case "get_startup_state": return { supported: role === "receiver", enabled: false };
-      case "get_input_diagnostics": return { directory: "/logs", version: "test", platform: role };
+      case "get_input_diagnostics": return { directory: "/logs", version: "test",
+        platform: role === "sender" ? "macos" : "windows",
+        latest: { counters: { motionPosts: 256 }, maxUs: { motionExcessDelay: 8123 } } };
       case "check_app_update": return { current: "0.2.1", available: role === "sender" ? "0.2.2" : null };
       case "install_app_update": return;
       case "list_monitors": return [{ id: "screen", name: "Studio monitor", currentInput: 15 }];
@@ -294,6 +296,9 @@ function fixture(role, phase) {
       }
       reachable("#settingsForm button");
       reachable("#saveDiagnosticsButton");
+      const timings = find("#diagnosticsMetrics").textContent;
+      check(timings.includes("Network jitter") === (role === "sender"), "Incorrect mouse diagnostics for this platform");
+      if (role === "sender") check(timings.includes("8.1 ms") && timings.includes("256/s"), "Mouse timings missing");
       reachable("#openDiagnosticsButton");
       if (role === "sender") {
         await click("#requestPermissionsButton");

@@ -41,7 +41,13 @@
         row("Input processing", milliseconds("emulationCall")),
         row("Queued events", Object.values(queue).reduce((sum, value) => sum + value, 0)),
         row("Capture drops", counters.captureBackendDrops || 0),
-        row("UDP rejected", counters.udpRejected || 0)
+        row("UDP rejected", counters.udpRejected || 0),
+        ...(status.platform === "macos" ? [
+          row("Pointer events", rate("motionPosts")),
+          row("Pointer gap", milliseconds("motionPostGap")),
+          row("Network jitter", milliseconds("motionExcessDelay")),
+          row("Smoothing delay", milliseconds("motionPlayout"))
+        ] : [])
       );
       if (status.fileError) path.textContent = `Log write failed: ${status.fileError}`;
       else if (!saved) path.textContent = status.directory || "Diagnostics directory is unavailable";
