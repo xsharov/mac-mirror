@@ -14,7 +14,7 @@
   align-items: center;
   padding: 13px 15px;
   border-radius: 17px;
-  background-color: #121b39cc;
+  background-color: var(--surface);
   overflow-wrap: anywhere;
   animation: toast-in 180ms ease both;
 }
@@ -36,11 +36,11 @@
   padding: 24px;
   text-align: center;
   color: var(--text);
-  background-color: #1d2b4ec9;
-  box-shadow: var(--depth), 0 24px 70px #080f32aa;
+  background-color: var(--surface);
+  box-shadow: var(--depth), 0 24px 70px #0003;
 }
 .confirm-dialog::backdrop {
-  background: #070b218f;
+  background: var(--scrim, #0005);
   -webkit-backdrop-filter: blur(7px);
   backdrop-filter: blur(7px);
 }

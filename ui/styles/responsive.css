@@ -78,18 +78,17 @@
   }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root { --glass: #1b2c52; }
+  :root { --glass: var(--surface); }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
-    --glass: #1b2949;
-    --muted: #e4edff;
-    --rim: #b6d5ff;
-    --line: #99b4dc;
+    --glass: var(--surface);
+    --muted: var(--muted-strong);
+    --rim: var(--muted);
+    --line: var(--muted);
   }
-  body { background: #0b1331; }
-  .view-tabs, .confirm-dialog, .toast { background-color: #14213c; }
-  .panel, .network-strip, .setup-card, .audio-panel, .view-tabs, dialog, dialog::backdrop {
+  .panel, .network-strip, .setup-card, .audio-panel, .audio-loading, .approval-panel,
+  .view-tabs, .toast, .permission-guide, .confirm-dialog, dialog::backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }

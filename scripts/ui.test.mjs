@@ -166,6 +166,11 @@ function fixture(role, phase) {
       check(!guide.open, "Done did not close the guide");
     }
     try {
+      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const background = getComputedStyle(document.body);
+      check(background.backgroundImage === "none", "Window background must be plain");
+      check(background.backgroundColor === (dark ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)"),
+        `Unexpected ${dark ? "dark" : "light"} background ${background.backgroundColor}`);
       if (phase) return await checkGuide();
       check(!find("#permissionGuide").open, "Unexpected permission guide");
       check(!calls.some(({ name }) => name === "request_permissions"), "Unexpected permission request");
@@ -269,6 +274,7 @@ for (const [width, height, role, phases = [""]] of [
       function run(w, h) {
         const result = spawnSync(browser, [
           "--headless", "--no-first-run", "--disable-background-networking",
+          ...(width === 840 ? ["--force-dark-mode"] : []),
           "--user-data-dir=" + join(directory, `profile-${w}-${h}`), "--force-device-scale-factor=1",
           `--window-size=${w},${h}`, "--virtual-time-budget=350", "--dump-dom", pathToFileURL(page).href
         ], { windowsHide: true, encoding: "utf8", timeout: 30000 });

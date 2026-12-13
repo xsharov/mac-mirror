@@ -41,7 +41,7 @@
 .audio-volume::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 3px;
-  background: linear-gradient(90deg, #73caff, #9cdaff var(--volume, 100%), #d8e6ff40 var(--volume, 100%));
+  background: linear-gradient(90deg, var(--accent) var(--volume, 100%), var(--track) var(--volume, 100%));
 }
 .audio-volume::-webkit-slider-thumb {
   appearance: none;
@@ -62,7 +62,6 @@
   overflow-y: auto;
   padding: clamp(18px, 2.5vw, 32px);
 }
-.audio-card-icon { color: #b7dfff; }
 .audio-panel-heading .card-icon { width: 43px; height: 43px; border-radius: 14px; }
 .audio-panel-heading svg { width: 25px; }
 .audio-actions { display: flex; align-items: center; gap: 8px; }
