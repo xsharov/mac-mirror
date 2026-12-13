@@ -104,6 +104,8 @@ impl Engine {
             self.connections.remove(&existing_id);
         }
         self.connections.insert(id, connection);
+        #[cfg(windows)]
+        self.remember_wake_target(id);
         self.set_peer_status(id, PeerStatus::Connected, None);
         self.refresh_file_drag_edges();
     }

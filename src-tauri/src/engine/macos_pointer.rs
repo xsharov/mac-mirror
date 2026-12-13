@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use core_foundation::{
+    base::TCFType,
+    string::{CFString, CFStringRef},
+};
 use core_graphics::{
     display::CGDisplay,
     event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField},
@@ -23,10 +27,11 @@ pub(super) struct MacPointer {
     previous_click: Option<(u32, Instant, i64, Point)>,
     last_event: Instant,
     last_displays: Instant,
+    activity_id: Option<u32>,
 }
 
 impl MacPointer {
-    pub(super) fn new(linear: bool) -> Result<Self, String> {
+    pub(super) fn new(linear: bool, wake_display: bool) -> Result<Self, String> {
         let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
             .map_err(|_| "could not create the mouse event source".to_owned())?;
         unsafe {
@@ -45,10 +50,13 @@ impl MacPointer {
             previous_click: None,
             last_event: Instant::now(),
             last_displays: Instant::now(),
+            activity_id: wake_display.then_some(0),
         })
     }
 
     pub(super) fn enter(&mut self, edge: Edge) {
+        self.declare_activity();
+        self.last_event = Instant::now();
         self.motion.enter(edge);
         self.refresh_displays();
         self.previous_click = None;
@@ -60,6 +68,20 @@ impl MacPointer {
 
     pub(super) fn can_coalesce(&self) -> bool {
         self.linear && self.buttons.is_empty() && self.displays.len() == 1
+    }
+
+    fn declare_activity(&mut self) {
+        let Some(id) = self.activity_id.as_mut() else {
+            return;
+        };
+        let reason = CFString::new("Mac Mirror input handoff");
+        let result = unsafe {
+            IOPMAssertionDeclareUserActivity(reason.as_concrete_TypeRef(), USER_ACTIVE_LOCAL, id)
+        };
+        if result != 0 {
+            *id = 0;
+        }
+        crate::diagnostics::event("input.display_wake", serde_json::json!({"result": result}));
     }
 
     fn refresh_displays(&mut self) {
@@ -87,8 +109,13 @@ impl MacPointer {
         else {
             return Ok(false);
         };
-        if self.buttons.is_empty() && self.last_event.elapsed() > Duration::from_millis(250) {
-            self.motion.reset();
+        if self.last_event.elapsed() > Duration::from_millis(250) {
+            if self.buttons.is_empty() {
+                self.motion.reset();
+            }
+            if CGDisplay::main().is_asleep() {
+                self.declare_activity();
+            }
         }
         self.last_event = Instant::now();
         if self.last_displays.elapsed() >= Duration::from_millis(250) {
@@ -248,6 +275,13 @@ pub(super) fn display_bounds() -> Vec<Bounds> {
             .then_with(|| a.height.total_cmp(&b.height))
     });
     bounds
+}
+
+const USER_ACTIVE_LOCAL: u32 = 0;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOPMAssertionDeclareUserActivity(name: CFStringRef, kind: u32, id: *mut u32) -> i32;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]

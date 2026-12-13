@@ -17,6 +17,8 @@ mod macos_pointer;
 mod motion_queue;
 #[cfg(any(target_os = "macos", test))]
 mod pointer_motion;
+#[cfg(windows)]
+mod wake;
 use admission::{AdmissionLimiter, AdmissionPermit, pending_has_capacity};
 use input_capture::{CaptureEvent, CaptureHandle, InputCapture};
 use input_emulation::{EmulationHandle, InputEmulation};
@@ -334,6 +336,8 @@ struct Engine {
     clipboard: Option<ClipboardService>,
     file_bridge: Option<FileBridge>,
     connections: HashMap<DeviceId, Connection>,
+    #[cfg(windows)]
+    wake_targets: HashMap<DeviceId, wake::WakeTarget>,
     connecting: HashMap<DeviceId, tokio::task::AbortHandle>,
     file_transfers: HashMap<FileTransferId, ManagedFileTransfer>,
     next_file_transfer_order: u64,

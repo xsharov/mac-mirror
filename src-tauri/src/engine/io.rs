@@ -460,6 +460,8 @@ impl Engine {
                 diagnostics::event("input.capture_begin", serde_json::json!({"handle":handle}));
                 if self.begin_control(peer_id).await.is_err() {
                     self.release_control().await;
+                    #[cfg(windows)]
+                    self.wake_peer(peer_id);
                 }
             }
             CaptureEvent::Input(input) => {

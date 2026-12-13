@@ -136,6 +136,8 @@ impl Engine {
         self.persist(&settings)?;
         let connection_id = self.connection_key_for_peer(id);
         if !enabled || endpoint_changed {
+            #[cfg(windows)]
+            self.wake_targets.remove(&id);
             self.cancel_connect(id);
             self.remote_clipboard_sequences.remove(&id);
             self.fail_file_transfers_for_peer(id, "peer configuration changed");
@@ -171,6 +173,8 @@ impl Engine {
         let mut settings = self.settings.clone();
         settings.remove_peer(id).ok_or("peer not found")?;
         self.persist(&settings)?;
+        #[cfg(windows)]
+        self.wake_targets.remove(&id);
         let connection_id = self.connection_key_for_peer(id);
         self.cancel_connect(id);
         self.remote_clipboard_sequences.remove(&id);

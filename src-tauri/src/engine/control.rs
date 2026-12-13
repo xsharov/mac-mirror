@@ -83,6 +83,13 @@ impl Engine {
     }
 
     async fn expire_unacknowledged_control(&mut self) {
+        #[cfg(windows)]
+        if let Some(control) = &self.control
+            && !control.acknowledged
+            && control.requested_at.elapsed() >= Duration::from_secs(1)
+        {
+            self.wake_peer(control.active_peer);
+        }
         if self.control.as_ref().is_some_and(|control| {
             !control.acknowledged && control.requested_at.elapsed() >= CONTROL_ACK_TIMEOUT
         }) {

@@ -22,6 +22,8 @@ impl Engine {
             clipboard: None,
             file_bridge: None,
             connections: HashMap::new(),
+            #[cfg(windows)]
+            wake_targets: HashMap::new(),
             connecting: HashMap::new(),
             file_transfers: HashMap::new(),
             next_file_transfer_order: 1,

@@ -170,7 +170,10 @@ impl EmulationService {
                 }
             };
             #[cfg(target_os = "macos")]
-            let mut pointer = match macos_pointer::MacPointer::new(linear_mouse_movement) {
+            let mut pointer = match macos_pointer::MacPointer::new(
+                linear_mouse_movement,
+                backend == Some(input_emulation::Backend::MacOs),
+            ) {
                 Ok(pointer) => pointer,
                 Err(error) => {
                     emulation.terminate().await;
