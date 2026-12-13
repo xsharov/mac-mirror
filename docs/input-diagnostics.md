@@ -40,7 +40,9 @@ If control stays on the Mac, use **Release input** on the Mac. Save reports on b
 
 ## Drag checkpoints
 
-Windows traces distinguish reaching the OLE drop target, identifying the source capture window, requesting cancellation, and confirming its release. No `win.drag_enter` means the edge target never received the file drag; it is not evidence of failed Escape delivery. A cancellation request by itself is not proof that the source drag ended.
+Windows records `win.drag_enter` when the edge receives an OLE drag and `win.drag_paths_ready` after reading its file list. The foreground application can differ from the drag source. A `win.source_capture` event with `foreground_match: false` means the bridge found the OLE window through its owning thread.
+
+If capture is not yet visible, `win.drag_waiting_for_capture` starts a wait of up to 250 ms on the same edge. Look for `win.drag_capture_resolved` or `win.cancel_source_unavailable`. Leaving before cancellation discards the pending selection (`win.drag_abandoned`). After `win.cancel_requested`, the bridge waits for the original capture to be released. Only `win.cancel_confirmed` starts the transfer. A subsequent drag supersedes any unconfirmed selection that has already left the edge (`win.drag_superseded`).
 
 Mac traces now record `mac.shelf_opened`, `mac.shelf_ready`, `mac.shelf_drag_started`, `mac.shelf_drag_ended` and `mac.shelf_drag_failed`. Reaching the Windows edge opens a normal receiving window and immediately downloads the offered files into a separate local cache. After `Ready`, a fresh mouse press in that window starts an AppKit drag of real local file URLs. There is no automatic continuation of the Windows drag or file-promise session. Closing the window, cancelling a local drag, disconnecting a peer and pruning transfer history do not delete completed staged files. **Transfers → Open files** reopens a closed window while its transfer remains in history.
 

@@ -36,12 +36,14 @@ fn handoff_waits_for_source_capture_release_and_publishes_once() {
     let handoff = pending_handoff(event_tx);
     handoff.poll_at(
         Instant::now(),
+        || panic!("must keep original source"),
         |_| Ok(SourceCaptureState::Captured),
         |_| Ok(()),
     );
     assert_eq!(event_rx.try_recv(), Err(TryRecvError::Empty));
     handoff.poll_at(
         Instant::now(),
+        || panic!("must keep original source"),
         |_| Ok(SourceCaptureState::Released),
         |_| panic!("cancel after release"),
     );
@@ -58,6 +60,7 @@ fn handoff_waits_for_source_capture_release_and_publishes_once() {
     );
     handoff.poll_at(
         Instant::now(),
+        || panic!("must keep original source"),
         |_| panic!("completed handoff polled again"),
         |_| panic!("cancel after completion"),
     );
@@ -70,6 +73,7 @@ fn unacknowledged_cancellation_fails_without_starting_remote_drag() {
     let handoff = pending_handoff(event_tx);
     handoff.poll_at(
         Instant::now() + CANCEL_TIMEOUT,
+        || panic!("must keep original source"),
         |_| Ok(SourceCaptureState::Captured),
         |_| panic!("cancel after timeout"),
     );
@@ -96,21 +100,29 @@ fn cancellation_retries_are_bounded_and_only_target_the_original_capture() {
         Ok(())
     };
     assert_eq!(handoff.pending.borrow().as_ref().unwrap().attempts, 0);
-    handoff.poll_at(now, |_| Ok(SourceCaptureState::Captured), cancel);
+    handoff.poll_at(
+        now,
+        || panic!("must keep original source"),
+        |_| Ok(SourceCaptureState::Captured),
+        cancel,
+    );
     handoff.poll_at(
         now + Duration::from_millis(16),
+        || panic!("must keep original source"),
         |_| Ok(SourceCaptureState::Captured),
         cancel,
     );
     assert_eq!(attempts.get(), 1);
     handoff.poll_at(
         now + CANCEL_RETRY_INTERVAL,
+        || panic!("must keep original source"),
         |_| Ok(SourceCaptureState::Captured),
         cancel,
     );
     assert_eq!(attempts.get(), 2);
     handoff.poll_at(
         now + CANCEL_TIMEOUT,
+        || panic!("must keep original source"),
         |_| Ok(SourceCaptureState::Captured),
         cancel,
     );
@@ -128,6 +140,7 @@ fn capture_transfer_does_not_confirm_cancellation_or_target_the_new_window() {
     let handoff = pending_handoff(event_tx);
     handoff.poll_at(
         Instant::now(),
+        || panic!("must keep original source"),
         |_| {
             Ok(SourceCaptureState::Transferred(HWND(
                 std::ptr::dangling_mut(),
@@ -143,18 +156,197 @@ fn capture_transfer_does_not_confirm_cancellation_or_target_the_new_window() {
     assert!(handoff.pending.borrow().is_none());
 }
 
+#[test]
+fn first_drag_waits_for_the_source_and_survives_leave_after_cancel() {
+    let (tx, rx) = unbounded();
+    let handoff = DragHandoff::new(HWND::default(), tx);
+    let at = Instant::now();
+    let paths = vec![PathBuf::from("first.bin")];
+    handoff.queue(None, Edge::Left, paths.clone(), at);
+    for elapsed in [16, 32, 48, 64] {
+        handoff.poll_at(
+            at + Duration::from_millis(elapsed),
+            || Ok(None),
+            |_| panic!("no capture yet"),
+            |_| panic!("no target for Escape"),
+        );
+        assert!(rx.is_empty());
+    }
+    let source = SourceCapture {
+        window: HWND(std::ptr::dangling_mut()),
+        thread_id: 42,
+    };
+    let now = at + Duration::from_millis(80);
+    handoff.poll_at(
+        now,
+        || Ok(Some(source)),
+        |found| {
+            assert_eq!(found, source);
+            Ok(SourceCaptureState::Captured)
+        },
+        |found| {
+            assert_eq!(found, source);
+            Ok(())
+        },
+    );
+    assert!(rx.is_empty());
+    handoff.leave(Edge::Left);
+    handoff.poll_at(
+        now + Duration::from_millis(16),
+        || panic!("no retargeting"),
+        |found| {
+            assert_eq!(found, source);
+            Ok(SourceCaptureState::Released)
+        },
+        |_| panic!("already released"),
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        WindowsFileEvent::DragStart {
+            edge: Edge::Left,
+            paths
+        }
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        WindowsFileEvent::DragCancelled { edge: Edge::Left }
+    );
+    assert!(rx.is_empty());
+    assert!(handoff.pending.borrow().is_none());
+}
+
+#[test]
+fn leaving_before_a_source_was_found_discards_the_paths() {
+    let (tx, rx) = unbounded();
+    let handoff = DragHandoff::new(HWND::default(), tx);
+    let at = Instant::now();
+    handoff.queue(None, Edge::Left, vec![PathBuf::from("stale.bin")], at);
+    handoff.leave(Edge::Right);
+    assert!(handoff.pending.borrow().is_some());
+    handoff.leave(Edge::Left);
+    handoff.poll_at(
+        at + Duration::from_millis(40),
+        || panic!("drag has left"),
+        |_| panic!("other window"),
+        |_| panic!("must not send Escape"),
+    );
+    assert!(rx.is_empty());
+    assert!(handoff.pending.borrow().is_none());
+}
+
+#[test]
+fn unresolved_capture_expires_without_publishing_a_drag() {
+    let (tx, rx) = unbounded();
+    let handoff = DragHandoff::new(HWND::default(), tx);
+    let at = Instant::now();
+    handoff.queue(None, Edge::Left, vec![PathBuf::from("old.bin")], at);
+    handoff.poll_at(
+        at + SOURCE_TIMEOUT,
+        || panic!("too late for discovery"),
+        |_| panic!("no capture"),
+        |_| panic!("must not send Escape"),
+    );
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(WindowsFileEvent::Failure {
+            edge: Some(Edge::Left),
+            ..
+        })
+    ));
+    assert!(rx.is_empty());
+    assert!(handoff.pending.borrow().is_none());
+}
+
+#[test]
+fn a_new_drag_after_leave_cannot_cancel_or_send_the_old_selection() {
+    let (tx, rx) = unbounded();
+    let handoff = pending_handoff(tx);
+    let at = Instant::now();
+    handoff.poll_at(
+        at,
+        || panic!(),
+        |_| Ok(SourceCaptureState::Captured),
+        |_| Ok(()),
+    );
+    handoff.leave(Edge::Right);
+    handoff.poll_at(
+        at + CANCEL_RETRY_INTERVAL,
+        || panic!(),
+        |_| Ok(SourceCaptureState::Captured),
+        |_| panic!("must not post another Escape after leaving"),
+    );
+    handoff.enter();
+    assert!(handoff.pending.borrow().is_none());
+    assert!(rx.is_empty());
+    let new_paths = vec![PathBuf::from("new.bin")];
+    let new_source = SourceCapture {
+        window: HWND::default(),
+        thread_id: 0,
+    };
+    handoff.queue(Some(new_source), Edge::Right, new_paths.clone(), at);
+    handoff.poll_at(
+        at,
+        || panic!(),
+        |_| Ok(SourceCaptureState::Captured),
+        |_| Ok(()),
+    );
+    handoff.poll_at(
+        at + Duration::from_millis(32),
+        || panic!(),
+        |_| Ok(SourceCaptureState::Released),
+        |_| panic!(),
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        WindowsFileEvent::DragStart {
+            edge: Edge::Right,
+            paths: new_paths
+        }
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        WindowsFileEvent::DragCancelled { edge: Edge::Right }
+    );
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn a_late_release_after_leave_is_not_a_confirmation() {
+    let (tx, rx) = unbounded();
+    let handoff = pending_handoff(tx);
+    handoff.poll_at(
+        Instant::now(),
+        || panic!(),
+        |_| Ok(SourceCaptureState::Captured),
+        |_| Ok(()),
+    );
+    handoff.leave(Edge::Right);
+    handoff.poll_at(
+        Instant::now() + RELEASE_TIMEOUT,
+        || panic!(),
+        |_| Ok(SourceCaptureState::Released),
+        |_| panic!(),
+    );
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(WindowsFileEvent::Failure { .. })
+    ));
+    assert!(rx.is_empty());
+}
+
 fn pending_handoff(event_tx: Sender<WindowsFileEvent>) -> DragHandoff {
     let handoff = DragHandoff::new(HWND::default(), event_tx);
     handoff.pending.replace(Some(PendingDrag {
-        source: SourceCapture {
+        source: Some(SourceCapture {
             window: HWND::default(),
             thread_id: 0,
-        },
+        }),
         edge: Edge::Right,
         paths: vec![PathBuf::from(r"C:\source.bin")],
         deadline: Instant::now() + CANCEL_TIMEOUT,
         next_attempt: Instant::now(),
         attempts: 0,
+        left: false,
     }));
     handoff
 }
@@ -171,13 +363,38 @@ fn posted_escape_cancels_native_ole_drag_with_keyboard_capture_hook() {
     .into();
     let thread_id = unsafe { GetCurrentThreadId() };
     let cancel = std::thread::spawn(move || {
+        let (tx, rx) = unbounded();
+        let handoff = DragHandoff::new(HWND::default(), tx);
+        let paths = vec![PathBuf::from("first.bin")];
+        handoff.queue(None, Edge::Left, paths.clone(), Instant::now());
         for _ in 0..100 {
-            if let Ok(source) = SourceCapture::for_thread(thread_id) {
-                return post_escape(source.window);
+            handoff.poll_at(
+                Instant::now(),
+                || Ok(SourceCapture::find_ole(None)?.filter(|s| s.thread_id == thread_id)),
+                SourceCapture::state,
+                |source| {
+                    assert_eq!(source.thread_id, thread_id);
+                    post_escape(source.window)
+                },
+            );
+            if let Ok(event) = rx.try_recv() {
+                assert_eq!(
+                    event,
+                    WindowsFileEvent::DragStart {
+                        edge: Edge::Left,
+                        paths
+                    }
+                );
+                assert_eq!(
+                    rx.try_recv().unwrap(),
+                    WindowsFileEvent::DragCancelled { edge: Edge::Left }
+                );
+                assert!(rx.is_empty());
+                return Ok(());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        Err("OLE did not acquire capture".to_owned())
+        Err("OLE did not complete the first handoff".to_owned())
     });
     let data: IDataObject = EmptyDataObject.into();
     let mut effect = DROPEFFECT::default();

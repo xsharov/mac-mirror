@@ -382,6 +382,7 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let started = Instant::now();
+        self.handoff.enter();
         crate::diagnostics::event(
             "win.drag_enter",
             serde_json::json!({"edge": format!("{:?}", self.edge)}),
@@ -422,6 +423,7 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
+        self.handoff.leave(self.edge);
         crate::diagnostics::event(
             "win.drag_leave",
             serde_json::json!({"edge": format!("{:?}", self.edge)}),
@@ -436,6 +438,7 @@ impl IDropTarget_Impl for EdgeDropTarget_Impl {
         _point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        self.handoff.leave(self.edge);
         EdgeDropTarget::no_effect(effect);
         Ok(())
     }
