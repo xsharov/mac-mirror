@@ -23,6 +23,8 @@ function fixture(role, phase) {
     inputControl: phase !== "setup", inputMonitoring: role === "sender" && !phase
   };
   let failRequest = true;
+  let failInitial = phase === "escape";
+  let delayedRead;
   const snapshot = {
     recoveryNotice: !phase && role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
@@ -48,7 +50,10 @@ function fixture(role, phase) {
     calls.push({ name, args });
     switch (name) {
       case "get_snapshot": return snapshot;
-      case "get_permissions": return { ...permissions };
+      case "get_permissions":
+        if (failInitial) throw new Error("Permission check failed");
+        if (delayedRead) return delayedRead;
+        return { ...permissions };
       case "open_permission_settings": return;
       case "request_permissions":
         if (failRequest) throw new Error("Permission request failed");
@@ -94,6 +99,16 @@ function fixture(role, phase) {
         name === command && (!permission || args?.permission === permission)).length;
       check(count("get_permissions") > 0, "Permissions were never checked");
       check(!count("request_permissions") && !count("open_permission_settings"), "Requested permissions on launch");
+      if (phase === "escape") {
+        check(find("#toastRegion .is-error")?.getClientRects().length, "Initial check error was not visible");
+        failInitial = false;
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        check(guide.open && !find("#toastRegion .is-error"), "Initial access check did not recover");
+        guide.requestClose();
+        check(!guide.open, "Keyboard dismissal failed");
+        return;
+      }
       if (phase === "resume" || phase === "completed") {
         check(!guide.open, "Guide returned after dismissal");
         await click("#settingsTab");
@@ -109,8 +124,17 @@ function fixture(role, phase) {
         return;
       }
       check(guide.dataset.step === "accessibility", "Missing input control must require Accessibility");
+      let finishRead;
+      delayedRead = new Promise((resolve) => { finishRead = resolve; });
+      window.dispatchEvent(new Event("focus"));
       await click("#guideRequest");
       check(count("request_permissions", "accessibility") === 1, "Missing Accessibility request");
+      finishRead({ ...permissions, inputControl: true });
+      delayedRead = null;
+      await settle();
+      check(guide.dataset.step === "accessibility", "Stale access check overwrote a newer request");
+      window.dispatchEvent(new Event("focus"));
+      await settle();
       reachable("#guideError");
       check(find("#guideError").textContent.trim(), "Missing request error message");
       failRequest = false;
@@ -132,6 +156,7 @@ function fixture(role, phase) {
       const checks = count("get_permissions");
       await click("#guideCheck");
       check(count("get_permissions") > checks && guide.dataset.step === "done", "Manual check did not confirm both grants");
+      check(document.activeElement === find("#guideDone"), "Keyboard focus did not follow completion");
       await click("#guideDone");
       check(!guide.open, "Done did not close the guide");
     }
@@ -201,6 +226,7 @@ for (const [width, height, role, phases = [""]] of [
   [840, 600, "receiver"], [840, 600, "sender"],
   [1000, 680, "receiver"], [1000, 680, "sender"],
   [840, 600, "sender", ["skip", "resume"]],
+  [840, 600, "sender", ["escape", "resume"]],
   [840, 600, "sender", ["setup", "completed"]]
 ]) {
   const title = phases[0]

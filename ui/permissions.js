@@ -15,6 +15,9 @@
   const done = byId("guideDone");
   const feedback = byId("guideFeedback");
   const error = byId("guideError");
+  const unavailable = document.createElement("div");
+  unavailable.className = "toast is-error";
+  unavailable.textContent = "Could not check input permissions. Retrying…";
   const storageKey = "macMirror.inputGuide.seen";
   const steps = [
     { id: "accessibility", label: "Accessibility", granted: (p) => p.accessibility && (p.inputControl ?? p.input_control) },
@@ -22,7 +25,8 @@
   ];
 
   let initial = true;
-  let busy = false;
+  let actionPending = false;
+  let revision = 0;
   let timer;
 
   function seen() {
@@ -45,8 +49,12 @@
   }
 
   function render(permissions) {
+    unavailable.remove();
     card.hidden = !permissions.macos;
-    if (card.hidden) return;
+    if (card.hidden) {
+      initial = false;
+      return;
+    }
     const pending = steps.find((step) => !step.granted(permissions));
     const current = pending?.id ?? "done";
     const changed = current !== guide.dataset.step;
@@ -66,6 +74,7 @@
     }));
 
     if (changed) {
+      error.hidden = true;
       feedback.textContent = "";
       byId("guideTitle").textContent = pending ? "Set up input sharing" : "Input sharing is ready";
       byId("guideIntro").textContent = pending
@@ -83,15 +92,18 @@
       if (!pending) remember();
       else if (!seen()) guide.showModal();
     }
-    if (changed && guide.open && !pending) done.focus();
+    if (changed && guide.open) (pending ? request : done).focus();
   }
 
   async function refresh(button) {
-    if (busy) return;
-    busy = true;
+    if (actionPending) return;
+    const current = ++revision;
     clearTimeout(timer);
     const permission = guide.dataset.step;
     if (button) {
+      actionPending = true;
+      error.hidden = true;
+      feedback.textContent = "";
       button.classList.add("is-busy");
       for (const control of [request, check, settings]) control.disabled = true;
     }
@@ -102,28 +114,35 @@
         const state = button === request
           ? await invoke("request_permissions", { permission })
           : await invoke("get_permissions");
+        if (current !== revision) return;
         render(state);
         if (button && permission === guide.dataset.step) {
           feedback.textContent = "Still waiting for access. If the switch is already on, choose Quit from the Mac Mirror menu and reopen the app.";
         }
       }
-      error.hidden = true;
+      if (!error.hasAttribute("data-action")) error.hidden = true;
     } catch (reason) {
+      if (current !== revision) return;
       const message = reason?.message || String(reason);
       if (guide.open) {
         error.textContent = message;
+        error.toggleAttribute("data-action", Boolean(button));
         error.hidden = false;
+      } else if (initial) {
+        if (!unavailable.isConnected) byId("toastRegion").append(unavailable);
       } else if (!card.hidden) {
         byId("permissionSummary").textContent = "Could not check permissions. Try again.";
       }
     } finally {
-      busy = false;
       if (button) {
+        actionPending = false;
         button.classList.remove("is-busy");
         for (const control of [request, check, settings]) control.disabled = false;
         if (guide.open && !button.hidden) button.focus();
       }
-      if (initial || !card.hidden) timer = setTimeout(() => refresh(), guide.open ? 2500 : 15000);
+      if (current === revision && (initial || !card.hidden)) {
+        timer = setTimeout(() => refresh(), guide.open || initial ? 2500 : 15000);
+      }
     }
   }
 
@@ -141,7 +160,7 @@
   done.addEventListener("click", close);
   guide.addEventListener("cancel", remember);
   window.addEventListener("focus", () => {
-    if (!card.hidden) refresh();
+    if (initial || !card.hidden) refresh();
   });
   refresh();
 })();
