@@ -8,22 +8,29 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSFont, NSScrollView,
-    NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSScrollView,
+    NSTitlebarSeparatorStyle, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 
 use crate::file_bridge::FileShelfItem;
-use row::ShelfRow;
+use row::{RowKind, ShelfRow};
+
+const HEADER: f64 = 42.0;
+const INSET: f64 = 14.0;
+const ROW_HEIGHT: f64 = 54.0;
+const GAP: f64 = 6.0;
+const STRIDE: f64 = ROW_HEIGHT + GAP;
+const VISIBLE_ROWS: usize = 6;
 
 type ShelfKey = (u64, String);
 
 struct ShelfWindow {
     window: Retained<NSWindow>,
-    status: Retained<NSTextField>,
-    all: Retained<ShelfRow>,
+    primary: Retained<ShelfRow>,
     rows: Vec<Retained<ShelfRow>>,
     _delegate: Retained<ShelfDelegate>,
 }
@@ -52,7 +59,8 @@ define_class!(
                     .borrow()
                     .get(&self.ivars().key)
                     .is_none_or(|shelf| {
-                        !shelf.all.is_dragging() && !shelf.rows.iter().any(|row| row.is_dragging())
+                        !shelf.primary.is_dragging()
+                            && !shelf.rows.iter().any(|row| row.is_dragging())
                     })
             })
         }
@@ -100,8 +108,11 @@ pub(super) fn show(
         window.makeKeyAndOrderFront(None);
         return;
     }
-    let width = 560.0;
-    let height = 420.0;
+    let width = 468.0;
+    let grouped = items.len() > 1;
+    let list_top = HEADER + if grouped { STRIDE } else { 0.0 };
+    let list_height = rows_height(items.len().min(VISIBLE_ROWS));
+    let height = list_top + list_height + INSET;
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
@@ -109,53 +120,44 @@ pub(super) fn show(
             NSWindowStyleMask::Titled
                 | NSWindowStyleMask::Closable
                 | NSWindowStyleMask::Miniaturizable
-                | NSWindowStyleMask::Resizable,
+                | NSWindowStyleMask::Resizable
+                | NSWindowStyleMask::FullSizeContentView,
             NSBackingStoreType::Buffered,
             false,
         )
     };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&NSString::from_str("Mac Mirror — Received files"));
-    window.setContentMinSize(NSSize::new(420.0, 300.0));
-    window.setOpaque(true);
-    window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
-    let content = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, width, height));
-    let header = label(
-        mtm,
-        "Files from Windows",
-        rect(20.0, height - 44.0, width - 40.0, 26.0),
-        20.0,
+    window.setTitle(&NSString::from_str("Drag & drop from Windows"));
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    window.setContentMinSize(NSSize::new(380.0, list_top + ROW_HEIGHT + INSET));
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
+
+    let content = NSVisualEffectView::initWithFrame(
+        NSVisualEffectView::alloc(mtm),
+        rect(0.0, 0.0, width, height),
     );
-    let top_mask =
-        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin;
-    header.setAutoresizingMask(top_mask);
-    content.addSubview(&header);
-    let status = label(
-        mtm,
-        "Receiving files… You can drag them once they are ready.",
-        rect(20.0, height - 92.0, width - 40.0, 40.0),
-        12.0,
-    );
-    status.setMaximumNumberOfLines(2);
-    status.setAutoresizingMask(top_mask);
-    status.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    content.addSubview(&status);
-    let all = ShelfRow::new(
-        mtm,
-        rect(20.0, height - 129.0, width - 40.0, 28.0),
-        &transfer_id,
-        &format!(
-            "Drag all {} item{}",
-            items.len(),
-            if items.len() == 1 { "" } else { "s" }
-        ),
-        &status,
-    );
-    all.setAutoresizingMask(top_mask);
-    content.addSubview(&all);
+    content.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    content.setMaterial(NSVisualEffectMaterial::Popover);
+    content.setState(NSVisualEffectState::Active);
+    let list_width = width - 2.0 * INSET;
+    let all = grouped.then(|| {
+        let row = ShelfRow::new(
+            mtm,
+            rect(INSET, height - HEADER - ROW_HEIGHT, list_width, ROW_HEIGHT),
+            &transfer_id,
+            RowKind::Group(items.len()),
+        );
+        row.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
+        );
+        content.addSubview(&row);
+        row
+    });
     let scroll = NSScrollView::initWithFrame(
         NSScrollView::alloc(mtm),
-        rect(18.0, 18.0, width - 36.0, height - 158.0),
+        rect(INSET, INSET, list_width, list_height),
     );
     scroll.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -165,25 +167,30 @@ pub(super) fn show(
     scroll.setAutohidesScrollers(true);
     scroll.setDrawsBackground(false);
     let document = mtm.alloc::<ShelfDocument>().set_ivars(());
+    let document_height = rows_height(items.len());
     let document: Retained<ShelfDocument> = unsafe {
-        msg_send![super(document), initWithFrame: rect(0.0, 0.0, width - 56.0, (items.len() as f64 * 38.0).max(1.0))]
+        msg_send![super(document), initWithFrame: rect(0.0, 0.0, list_width, document_height)]
     };
     document.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    scroll.setDocumentView(Some(&document));
+    let row_width = scroll.contentSize().width;
+    document.setFrameSize(NSSize::new(row_width, document_height));
     let mut rows = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        let icon = if item.is_directory { "📁" } else { "📄" };
         let row = ShelfRow::new(
             mtm,
-            rect(4.0, index as f64 * 38.0 + 8.0, width - 68.0, 28.0),
+            rect(0.0, index as f64 * STRIDE, row_width, ROW_HEIGHT),
             &transfer_id,
-            &format!("{icon}   {}", item.display_name),
-            &status,
+            RowKind::File(item),
         );
         row.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         document.addSubview(&row);
         rows.push(row);
     }
-    scroll.setDocumentView(Some(&document));
+    let Some(primary) = all.or_else(|| rows.first().cloned()) else {
+        return;
+    };
+    primary.set_status("Receiving…", &NSColor::secondaryLabelColor(), None);
     content.addSubview(&scroll);
     window.setContentView(Some(&content));
     let delegate = mtm
@@ -196,8 +203,7 @@ pub(super) fn show(
             key,
             ShelfWindow {
                 window: window.clone(),
-                status,
-                all,
+                primary,
                 rows,
                 _delegate: delegate,
             },
@@ -217,34 +223,41 @@ pub(super) fn show(
 
 pub(super) fn update(bridge_id: u64, transfer_id: &str, completed: u64, total: u64) {
     with_shelf(bridge_id, transfer_id, |shelf| {
-        let percentage = if total == 0 {
-            0
-        } else {
-            ((completed as f64 / total as f64) * 100.0).min(100.0) as u64
-        };
-        shelf.status.setStringValue(&NSString::from_str(&format!(
-            "Receiving files… {percentage}% · {:.1} / {:.1} MB",
-            completed as f64 / 1_000_000.0,
-            total as f64 / 1_000_000.0,
-        )));
+        if total > 0 {
+            let percent = (completed.min(total) as f64 / total as f64 * 100.0) as u64;
+            let detail = format!(
+                "{:.1} / {:.1} MB",
+                completed as f64 / 1e6,
+                total as f64 / 1e6
+            );
+            shelf.primary.set_status(
+                &format!("{percent}%"),
+                &NSColor::secondaryLabelColor(),
+                Some(&detail),
+            );
+        }
     });
 }
 
 pub(super) fn complete(bridge_id: u64, transfer_id: &str, paths: Vec<PathBuf>) {
     with_shelf(bridge_id, transfer_id, |shelf| {
         if paths.len() != shelf.rows.len() {
-            shelf.status.setStringValue(&NSString::from_str(
-                "The received file list is incomplete. Open Transfers for details.",
-            ));
+            shelf.primary.set_status(
+                "Incomplete",
+                &NSColor::systemRedColor(),
+                Some("See Transfers for details."),
+            );
             return;
         }
         for (row, path) in shelf.rows.iter().zip(&paths) {
             row.set_paths(vec![path.clone()]);
         }
-        shelf.all.set_paths(paths);
-        shelf.status.setStringValue(&NSString::from_str(
-            "Ready. Drag a file or drag all files to Finder or another app.",
-        ));
+        if paths.len() > 1 {
+            shelf.primary.set_paths(paths);
+        }
+        shelf
+            .primary
+            .set_status("Ready", &NSColor::systemGreenColor(), None);
         crate::diagnostics::event(
             "mac.shelf_ready",
             serde_json::json!({
@@ -257,9 +270,8 @@ pub(super) fn complete(bridge_id: u64, transfer_id: &str, paths: Vec<PathBuf>) {
 pub(super) fn fail(bridge_id: u64, transfer_id: &str, error: &str) {
     with_shelf(bridge_id, transfer_id, |shelf| {
         shelf
-            .status
-            .setStringValue(&NSString::from_str(&format!("Transfer failed: {error}")));
-        shelf.status.setTextColor(Some(&NSColor::systemRedColor()));
+            .primary
+            .set_status("Failed", &NSColor::systemRedColor(), Some(error));
     });
 }
 
@@ -289,16 +301,8 @@ fn with_shelf(bridge_id: u64, transfer_id: &str, callback: impl FnOnce(&ShelfWin
     });
 }
 
-fn label(
-    mtm: MainThreadMarker,
-    title: &str,
-    frame: NSRect,
-    font_size: f64,
-) -> Retained<NSTextField> {
-    let label = NSTextField::wrappingLabelWithString(&NSString::from_str(title), mtm);
-    label.setFrame(frame);
-    label.setFont(Some(&NSFont::systemFontOfSize(font_size)));
-    label
+fn rows_height(count: usize) -> f64 {
+    count.max(1) as f64 * STRIDE - GAP
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
