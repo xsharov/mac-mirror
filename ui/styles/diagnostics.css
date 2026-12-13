@@ -1,8 +1,8 @@
 .diagnostics-note,
-.diagnostics-path { color: var(--text-muted, #98a3b3); font-size: 12px; line-height: 1.6; }
-.diagnostics-path { overflow-wrap: anywhere; }
-.diagnostics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.diagnostics-path { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.diagnostics-path { overflow-wrap: anywhere; margin-top: 10px; }
+.diagnostics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
 .diagnostics-grid div { min-width: 0; }
-.diagnostics-grid dt { color: var(--text-muted, #98a3b3); font-size: 11px; }
+.diagnostics-grid dt { color: var(--muted); font-size: 11px; }
 .diagnostics-grid dd { margin: 4px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; }
 .diagnostics-actions { display: flex; flex-wrap: wrap; gap: 8px; }

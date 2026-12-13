@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0f14">
+  <meta name="theme-color" content="#101e45">
   <title>Mac Mirror</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -12,9 +12,7 @@
   <div class="app-shell">
     <header class="topbar">
       <button class="brand" type="button" data-view-home="devices" aria-label="Open devices">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M7.7 3.3A5.2 5.2 0 0 1 17 6.5v11a3.5 3.5 0 0 1-3.5 3.5h-3A3.5 3.5 0 0 1 7 17.5v-11c0-1.2.4-2.3 1.1-3.2Z"/><path d="M12 3v6M7.2 10h9.6"/></svg>
-        </span>
+        <img class="brand-mark" src="./assets/mac-mirror.png" alt="">
         <strong>Mac Mirror</strong>
       </button>
 
@@ -28,7 +26,7 @@
           Audio
         </button>
         <button class="view-tab" id="settingsTab" type="button" role="tab" aria-controls="settingsView" aria-selected="false" tabindex="-1" data-view="settings">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.6a7 7 0 0 0-.7-1.6l1-1.8-2.1-2.1-1.8 1a7 7 0 0 0-1.6-.7l-.6-2h-3l-.6 2a7 7 0 0 0-1.6.7l-1.8-1-2.1 2.1 1 1.8a7 7 0 0 0-.7 1.6l-2 .6v3l2 .6a7 7 0 0 0 .7 1.6l-1 1.8 2.1 2.1 1.8-1a7 7 0 0 0 1.6.7l.6 2h3l.6-2a7 7 0 0 0 1.6-.7l1.8 1 2.1-2.1-1-1.8a7 7 0 0 0 .7-1.6l2-.6Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.3"/><path d="m9.5 3 .6-1h3.8l.6 2.2 1.8.8 2.1-1 2.6 2.7-1 2 .8 1.9 2.2.6V15l-2.2.6-.8 1.8 1 2-2.6 2.7-2.1-1-1.8.8-.6 2.1h-3.8l-.6-2.1-1.8-.8-2.1 1L3 19.4l1-2-.8-1.8L1 15v-3.8l2.2-.6L4 8.7l-1-2L5.6 4l2.1 1 1.8-.8Z" transform="translate(1 0) scale(.91)"/></svg>
           Settings<span id="updateBadge" aria-label="Update available" hidden></span>
         </button>
       </nav>
@@ -46,7 +44,7 @@
       <section class="workspace-view devices-view is-active" id="devicesView" role="tabpanel" aria-labelledby="devicesTab" data-view-panel="devices">
         <section class="network-strip" id="overview" aria-label="Local connection">
           <div class="network-identity">
-            <span class="network-device-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></span>
+            <span class="network-device-icon" aria-hidden="true"></span>
             <div><span class="label">This device</span><strong id="deviceNameDisplay">Loading…</strong></div>
             <span class="mini-status" id="networkState">Starting</span>
           </div>
@@ -70,28 +68,27 @@
           <div class="devices-primary">
             <section class="panel device-panel" aria-labelledby="peersTitle">
               <div class="panel-heading">
-                <div><span class="eyebrow">Input routing</span><h1 id="peersTitle">Devices</h1></div>
-                <p>Pick the screen edge used to cross over.</p>
-                <button class="button button-secondary button-compact mobile-add-button" id="mobileAddButton" type="button">Add</button>
+                <h1 id="peersTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="17" height="12" rx="2"/><path d="M7 20h6m-3-4v4"/><rect x="15" y="10" width="7" height="11" rx="1.5" class="front-screen"/></svg>Devices</h1>
+                <p>Move past a screen edge to switch devices.</p>
               </div>
               <div class="peer-list" id="peerList" aria-live="polite">
                 <div class="empty-state peer-empty-state">
-                  <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></div>
+                  <img src="./assets/link.svg" alt="">
                   <h3>No devices yet</h3>
-                  <p>Add another computer by its local IP.</p>
+                  <p>Add another computer using its local IP address.</p>
                 </div>
               </div>
             </section>
 
             <section class="panel transfer-section" id="transfers" aria-labelledby="transfersTitle">
               <div class="panel-heading transfer-heading">
-                <div><span class="eyebrow">Files</span><h2 id="transfersTitle">Transfers</h2></div>
+                <h2 id="transfersTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m-5 5 5-5 5 5m5-5v16m5-5-5 5-5-5"/></svg>Transfers</h2>
                 <span class="transfer-summary" id="transferSummary">No active transfers</span>
               </div>
               <div class="transfer-list" id="transferList" aria-live="polite">
                 <div class="empty-state transfer-empty-state">
-                  <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9Z"/><path d="M8 13h8m-3-3 3 3-3 3"/></svg></div>
-                  <h3>Nothing moving</h3><p>Recent transfers appear here.</p>
+                  <img src="./assets/folder.svg" alt="">
+                  <div><h3>No transfers yet</h3><p>File and folder progress will appear here.</p></div>
                 </div>
               </div>
             </section>
@@ -99,35 +96,49 @@
 
           <aside class="devices-rail">
             <section class="panel add-card" id="addCard" aria-labelledby="addPeerTitle">
-              <div class="card-heading">
-                <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg></span>
-                <div><h2 id="addPeerTitle">Add device</h2><p>Direct LAN connection.</p></div>
-              </div>
+              <h2 id="addPeerTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v9M7.5 12h9"/></svg>Add device</h2>
               <form id="addPeerForm">
                 <label class="field add-address-field"><span>IPv4 address and port</span><input id="peerAddress" name="address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.42:4242" required></label>
-                <label class="field"><span>Name <em>optional</em></span><input id="peerName" name="name" type="text" autocomplete="off" placeholder="Studio Mac"></label>
-                <label class="field add-edge-field"><span>Edge</span><select id="peerEdge" name="edge"><option value="right">Right</option><option value="left">Left</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
-                <button class="button button-primary button-full" type="submit"><span>Add device</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                <label class="field"><span>Device name <em>Optional</em></span><input id="peerName" name="name" type="text" autocomplete="off" placeholder="Studio Mac"></label>
+                <fieldset class="add-edge-field">
+                  <legend>Screen edge</legend>
+                  <div class="edge-options">
+                    <label><input type="radio" name="edge" value="left"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(180 8 8)"/></svg>Left</span></label>
+                    <label><input type="radio" name="edge" value="right" checked><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(0 8 8)"/></svg>Right</span></label>
+                    <label><input type="radio" name="edge" value="top"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(-90 8 8)"/></svg>Top</span></label>
+                    <label><input type="radio" name="edge" value="bottom"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" transform="rotate(90 8 8)"/></svg>Bottom</span></label>
+                  </div>
+                </fieldset>
+                <button class="button button-primary button-full" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg>Add device</button>
               </form>
             </section>
 
             <section class="panel quick-audio" id="audioQuickPanel" aria-labelledby="audioQuickTitle" hidden>
               <div class="quick-audio-heading">
                 <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8v8m4-11v14m4-9v4m4-7v10m4-6v2"/></svg></span>
-                <div><span class="eyebrow">Audio</span><h2 id="audioQuickTitle">Receiver</h2></div>
+                <h2 id="audioQuickTitle">Audio receiver</h2>
                 <span class="mini-status audio-state" id="audioReceiverStatus">Stopped</span>
               </div>
               <div class="quick-audio-source"><span>Source</span><strong id="audioActivePeer">Waiting for stream</strong></div>
               <div class="quick-audio-volume">
                 <div class="audio-control-label"><span>Output volume</span><output id="audioVolumeValue" for="audioVolume">100%</output></div>
-                <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100">
+                <input class="audio-volume" id="audioVolume" aria-label="Output volume" type="range" min="0" max="100" step="1" value="100">
               </div>
               <div class="quick-audio-actions">
                 <button class="button button-primary button-compact" id="audioReceiverStart" type="submit" form="audioReceiverForm">Start</button>
                 <button class="button button-secondary button-compact" id="audioReceiverStop" type="button">Stop</button>
-                <button class="button button-ghost button-compact" type="button" data-view-open="audio">Port &amp; buffer</button>
+                <button class="button button-ghost button-compact" type="button" data-view-open="audio">Audio settings <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
               </div>
               <p class="audio-error" id="audioReceiverError" role="alert" hidden></p>
+            </section>
+            <section class="panel quick-audio" id="senderQuickPanel" aria-labelledby="senderQuickTitle" hidden>
+              <div class="quick-audio-heading">
+                <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6m2.8-8.7a8 8 0 0 1 0 11.4"/></svg></span>
+                <h2 id="senderQuickTitle">Audio stream</h2>
+                <span class="mini-status audio-state" id="senderQuickStatus">Stopped</span>
+              </div>
+              <p id="senderQuickDestination"></p>
+              <button class="button button-secondary" type="button" data-view-open="audio">Audio settings <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
             </section>
           </aside>
         </div>
@@ -135,7 +146,7 @@
 
       <section class="workspace-view audio-view" id="audioView" role="tabpanel" aria-labelledby="audioTab" data-view-panel="audio" hidden>
         <div class="view-heading audio-section-heading">
-          <div><span class="eyebrow">Audio bridge</span><h1 id="audioTitle">Audio</h1><p>Stream Mac system sound and control playback from Windows.</p></div>
+          <div><h1 id="audioTitle">Audio</h1><p>Stream Mac system sound and control playback from Windows.</p></div>
           <span class="audio-role-badge" id="audioRoleBadge">Detecting device</span>
         </div>
         <div class="audio-loading" id="audioLoading" role="status">Loading audio controls…</div>
@@ -143,7 +154,7 @@
         <article class="audio-panel" id="audioSenderPanel" aria-labelledby="audioSenderTitle" hidden>
           <div class="audio-panel-heading">
             <span class="card-icon audio-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6m2.8-8.7a8 8 0 0 1 0 11.4"/></svg></span>
-            <div><h2 id="audioSenderTitle">Stream to Windows</h2><p>Send macOS audio over your LAN.</p></div>
+            <div><h2 id="audioSenderTitle">Stream to Windows</h2><p>Allow system audio recording on this Mac when prompted.</p></div>
             <span class="mini-status audio-state" id="audioSenderStatus">Stopped</span>
           </div>
           <form id="audioSenderForm">
@@ -201,7 +212,7 @@
 
       <section class="workspace-view settings-view" id="settingsView" role="tabpanel" aria-labelledby="settingsTab" data-view-panel="settings" hidden>
         <div class="view-heading">
-          <div><span class="eyebrow">Configuration</span><h1 id="setupTitle">Settings</h1><p>Network identity, shortcuts, displays, and permissions.</p></div>
+          <div><h1 id="setupTitle">Settings</h1><p>Network identity, shortcuts, displays, and permissions.</p></div>
           <div class="app-updates">
             <div><strong id="updateVersion">Mac Mirror</strong><p id="updateStatus" role="status">Checking for updates…</p></div>
             <button type="button" class="button button-compact button-secondary" id="checkUpdateButton" disabled>Check for updates</button>
@@ -229,11 +240,11 @@
                 </div>
               </div>
               <label class="toggle-row" for="windowsLayoutSwitchInput"><span><strong>Windows layout switching</strong><small>Alt+Shift also switches macOS.</small></span><span class="switch"><input id="windowsLayoutSwitchInput" name="windowsLayoutSwitch" type="checkbox" checked><span></span></span></label>
-              <label class="toggle-row" for="linearMouseMovementInput"><span><strong>Linear mouse movement</strong><small>Apply incoming mouse movement directly, without additional acceleration on the Mac.</small></span><span class="switch"><input id="linearMouseMovementInput" name="linearMouseMovement" type="checkbox" checked><span></span></span></label>
+              <label class="toggle-row" for="linearMouseMovementInput"><span><strong>Linear mouse movement</strong><small>No extra acceleration on Mac.</small></span><span class="switch"><input id="linearMouseMovementInput" name="linearMouseMovement" type="checkbox" checked><span></span></span></label>
               <button class="button button-primary button-full" type="submit">Save and restart</button>
             </form>
             <div id="startupSetting" hidden>
-              <label class="toggle-row" for="startupInput"><span><strong>Start with Windows</strong><small>Open in the system tray when you sign in. Applies immediately.</small></span><span class="switch"><input id="startupInput" type="checkbox" disabled><span></span></span></label>
+              <label class="toggle-row" for="startupInput"><span><strong>Start with Windows</strong><small>Open in the tray. Applies immediately.</small></span><span class="switch"><input id="startupInput" type="checkbox" disabled><span></span></span></label>
               <p class="peer-error" id="startupError" role="alert" hidden></p>
             </div>
           </article>
@@ -244,7 +255,10 @@
               <div><h2>Monitor inputs</h2><p>Switch a display when input moves.</p></div>
               <button class="icon-button" id="refreshMonitorsButton" type="button" aria-label="Refresh monitors" title="Refresh monitors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
             </div>
-            <div class="support-note"><strong>Experimental</strong><span>Works only when the external display supports DDC/CI, DDC/CI is enabled in its menu, and the cable, dock, or adapter forwards DDC commands. Built-in Mac displays, AirPlay, TVs, and many docks are unsupported.</span></div>
+            <details class="support-note">
+              <summary>Experimental · Requires DDC/CI</summary>
+              <p>Enable DDC/CI in your external display’s menu. Your cable, dock or adapter must also pass DDC commands. Built-in Mac displays, AirPlay, TVs and many docks are unsupported.</p>
+            </details>
             <div class="monitor-bindings" id="monitorBindings"><div class="subtle-empty">Add a device to configure monitor switching.</div></div>
             <div class="monitor-section-label">Detected displays</div>
             <div class="monitor-list" id="monitorList"><div class="subtle-empty">No compatible monitors detected.</div></div>
@@ -259,7 +273,7 @@
             <button class="button button-secondary button-full" id="requestPermissionsButton" type="button" aria-haspopup="dialog">Set up access</button>
           </article>
           <article class="setup-card diagnostics-card">
-            <div class="card-heading"><div><h2>Input diagnostics</h2><p id="diagnosticsVersion">Checking diagnostics…</p></div></div>
+            <div class="card-heading"><span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4.5 18 2.8-9H22"/></svg></span><div><h2>Input diagnostics</h2><p id="diagnosticsVersion">Checking diagnostics…</p></div></div>
             <p class="diagnostics-note">Timing, queue sizes, and drag stages are recorded automatically. Clipboard contents, keystrokes, and file names are not recorded.</p>
             <dl class="diagnostics-grid" id="diagnosticsMetrics"></dl>
             <div class="diagnostics-actions">
@@ -272,7 +286,7 @@
       </section>
     </main>
 
-    <footer><span>Local network only</span><span class="footer-separator"></span><span id="lastUpdated">Waiting for service</span></footer>
+    <footer><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19" r="1"/></svg><span>Local network only</span><span class="footer-separator"></span><span id="lastUpdated">Waiting for service</span></footer>
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>

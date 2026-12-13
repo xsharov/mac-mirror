@@ -18,6 +18,8 @@ const browser = [
 function fixture(role, phase) {
   const issues = [];
   const calls = [];
+  let copied;
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (value) => { copied = value; } } });
   const permissions = {
     macos: role === "sender", accessibility: true,
     inputControl: phase !== "setup", inputMonitoring: role === "sender" && !phase
@@ -28,7 +30,7 @@ function fixture(role, phase) {
   const snapshot = {
     recoveryNotice: !phase && role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
-    localAddresses: ["192.0.2.15"],
+    localAddresses: ["192.168.100.215", "10.105.122.255"],
     pendingApprovals: Array.from({ length: 16 }, (_, index) => ({
       requestId: "request-" + index, deviceId: "device-" + index,
       deviceName: "<Remote>" + "x".repeat(120), address: "192.0.2." + (index + 1) + ":44000"
@@ -66,6 +68,9 @@ function fixture(role, phase) {
       case "get_audio_role": return role;
       case "get_receiver_snapshot": return { status: "listening", port: 49151, bufferMilliseconds: 120 };
       case "get_sender_snapshot": return { status: "stopped" };
+      case "add_peer":
+        snapshot.pendingApprovals = [];
+        return;
       case "configure_sender": case "approve_connection": case "release_capture": return;
       default: issues.push("Unexpected command " + name);
     }
@@ -171,6 +176,15 @@ function fixture(role, phase) {
         find("#devicesTab").click();
       }
       check(find("#approvalCount").textContent === "16", "Missing pending approvals");
+      fits(".topbar");
+      fits("#overview");
+      check(find("#senderQuickPanel").hidden === (role !== "sender"), "Wrong audio stream shortcut");
+      check(find("#audioQuickPanel").hidden === (role !== "receiver"), "Wrong receiver shortcut");
+      for (const address of document.querySelectorAll(".address-chip span")) {
+        check(address.scrollWidth <= address.clientWidth, "Truncated IPv4 address");
+      }
+      await click(".address-chip");
+      check(copied === "192.168.100.215:4242", "Copy did not include the preferred address and port");
       check(!find("#approvalList remote"), "Device names must be plain text");
       fits("#approvalList");
       check(find("#transferList").clientHeight > 30, "Transfers collapsed");
@@ -185,10 +199,20 @@ function fixture(role, phase) {
       check(calls.some(({ name, args }) => name === "approve_connection" && args.requestId === "request-0"), "Wrong approval request");
       find("#releaseCaptureButton").click();
       check(calls.some(({name}) => name === "release_capture"), "Release command missing");
+      await click('.edge-options input[value="top"] + span');
+      find("#peerAddress").value = "192.0.2.22:4242";
+      await click('#addPeerForm button[type="submit"]');
+      const peer = calls.find(({name}) => name === "add_peer")?.args.request;
+      check(peer?.edge === "top" && peer.address === "192.0.2.22:4242", "Incorrect device or edge");
+      check(find('.edge-options input:checked').value === "right", "Default edge was not restored");
+      check(find(".devices-rail").scrollHeight <= find(".devices-rail").clientHeight + 1, "Quick controls need scrolling without pending approvals");
       find("#audioTab").click();
       reachable(role === "receiver" ? "#audioReceiverPort" : "#audioSenderStart");
       find("#settingsTab").click();
       fits(".setup-grid");
+      for (const item of document.querySelectorAll(".setup-card:not([hidden])")) {
+        check(item.scrollWidth <= item.clientWidth, "Settings card needs horizontal scrolling");
+      }
       fits("#settingsView .view-heading");
       check(find("#updateVersion").textContent === "Mac Mirror 0.2.1", "Current version missing");
       check(!calls.some(({name}) => name === "install_app_update"), "Update installed without a click");

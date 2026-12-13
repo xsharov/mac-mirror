@@ -21,6 +21,9 @@
 }
 
 #updateBadge {
+  position: absolute;
+  top: 6px;
+  right: 7px;
   width: 6px;
   height: 6px;
   border-radius: 50%;

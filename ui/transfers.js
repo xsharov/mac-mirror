@@ -10,7 +10,7 @@
   }
 
   function render(transfers, context) {
-    const { state, elements, icon, escapeHtml, humanize } = context;
+    const { state, elements, escapeHtml, humanize } = context;
     const signature = JSON.stringify(transfers);
     if (signature === state.transferSignature) return;
     state.transferSignature = signature;
@@ -22,7 +22,7 @@
         ? "All transfers finished"
         : "No active transfers";
     if (!transfers.length) {
-      elements.transferList.innerHTML = `<div class="empty-state transfer-empty-state"><div class="empty-icon">${icon}</div><h3>Nothing transferred yet</h3><p>File and folder progress will appear here.</p></div>`;
+      elements.transferList.replaceChildren(elements.transferEmpty);
       return;
     }
     elements.transferList.innerHTML = transfers.map((transfer) => {

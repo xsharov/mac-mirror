@@ -6,6 +6,9 @@
   const elements = {
     loading: byId("audioLoading"),
     roleBadge: byId("audioRoleBadge"),
+    senderQuickPanel: byId("senderQuickPanel"),
+    senderQuickStatus: byId("senderQuickStatus"),
+    senderQuickDestination: byId("senderQuickDestination"),
     senderPanel: byId("audioSenderPanel"),
     senderForm: byId("audioSenderForm"),
     senderHost: byId("audioSenderHost"),
@@ -172,6 +175,10 @@
     const status = String(snapshot.status || "stopped").toLowerCase();
     const running = status === "capturing";
     setStatus(elements.senderStatus, status);
+    setStatus(elements.senderQuickStatus, status);
+    elements.senderQuickDestination.textContent = running && snapshot.destination
+      ? `Sending system audio to ${snapshot.destination}`
+      : "Play this Mac’s system audio on your Windows computer.";
     elements.senderDestination.textContent = snapshot.destination || "Not connected";
     elements.senderPackets.textContent = count(snapshot.sentPackets);
     elements.senderHost.disabled = running;
@@ -236,7 +243,7 @@
     elements.pendingPeer.hidden = !pendingIp;
     elements.pendingPeerIp.textContent = pendingIp;
     if (document.activeElement !== elements.volume) elements.volume.value = String(volume);
-    elements.volumeValue.textContent = `${elements.volume.value}%`;
+    renderVolume();
     const mediaDisabled = !snapshot.mediaControlsAvailable;
     elements.previous.disabled = mediaDisabled;
     elements.playPause.disabled = mediaDisabled;
@@ -344,9 +351,13 @@
     if (ip) perform(elements.denyPeer, () => call("deny_audio_peer", { ip: String(ip) }));
   });
 
-  elements.volume.addEventListener("input", () => {
-    elements.volumeValue.textContent = `${elements.volume.value}%`;
-  });
+  function renderVolume() {
+    const level = `${elements.volume.value}%`;
+    elements.volumeValue.textContent = level;
+    elements.volume.style.setProperty("--volume", level);
+  }
+
+  elements.volume.addEventListener("input", renderVolume);
 
   elements.volume.addEventListener("change", () => {
     const volumePercent = integer(elements.volume.value, 0, 100);
@@ -372,7 +383,7 @@
       if (role !== "sender" && role !== "receiver") throw new Error(`Unsupported audio role: ${role}`);
       state.role = role;
       elements.loading.hidden = true;
-      elements.senderPanel.hidden = role !== "sender";
+      elements.senderQuickPanel.hidden = elements.senderPanel.hidden = role !== "sender";
       elements.receiverPanel.hidden = role !== "receiver";
       elements.quickPanel.toggleAttribute("hidden", role !== "receiver");
       elements.roleBadge.textContent = role === "sender" ? "macOS · Sender" : "Windows · Receiver";

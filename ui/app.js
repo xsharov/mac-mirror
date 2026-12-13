@@ -19,8 +19,8 @@
     peerList: byId("peerList"),
     transferList: byId("transferList"),
     transferSummary: byId("transferSummary"),
-    addCard: byId("addCard"),
-    mobileAddButton: byId("mobileAddButton"),
+    peerEmpty: byId("peerList").firstElementChild,
+    transferEmpty: byId("transferList").firstElementChild,
     addPeerForm: byId("addPeerForm"),
     settingsForm: byId("settingsForm"),
     recoveryNotice: byId("recoveryNotice"),
@@ -47,6 +47,7 @@
     polling: false,
     settingsDirty: false,
     settingsSignature: "",
+    addressSignature: "",
     peerSignature: "",
     approvalSignature: "",
     transferSignature: "",
@@ -234,9 +235,14 @@
     const ready = snapshot.captureReady && snapshot.emulationReady && !snapshot.lastError;
     elements.networkState.textContent = snapshot.lastError ? "Attention" : ready ? "Ready" : "Waiting for access";
     elements.networkState.classList.toggle("is-offline", !ready);
-    elements.localAddresses.innerHTML = snapshot.localAddresses.length
-      ? snapshot.localAddresses.map((address) => `<span class="address-chip">${escapeHtml(endpoint(address, snapshot.settings.listenPort))}</span>`).join("")
-      : '<span class="address-placeholder">No local network address found.</span>';
+    const addresses = snapshot.localAddresses.map((address) => endpoint(address, snapshot.settings.listenPort));
+    const signature = JSON.stringify(addresses);
+    if (signature !== state.addressSignature) {
+      state.addressSignature = signature;
+      elements.localAddresses.innerHTML = addresses.length
+        ? addresses.map((address) => `<button class="address-chip" type="button" title="Copy ${escapeHtml(address)}" aria-label="Copy ${escapeHtml(address)}"><span>${escapeHtml(address)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></svg></button>`).join("")
+        : '<span class="address-placeholder">No local network address found.</span>';
+    }
     elements.lastUpdated.textContent = `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())}`;
   }
 
@@ -272,7 +278,7 @@
     if (elements.peerList.contains(document.activeElement)) return;
     state.peerSignature = signature;
     if (!peers.length) {
-      elements.peerList.innerHTML = `<div class="empty-state peer-empty-state"><div class="empty-icon">${icons.computer}</div><h3>No devices yet</h3><p>Add another computer using its local IP address.</p></div>`;
+      elements.peerList.replaceChildren(elements.peerEmpty);
       return;
     }
     elements.peerList.innerHTML = peers.map((peer) => {
@@ -342,7 +348,6 @@
     window.MacMirrorTransfers.render(snapshot.transfers, {
       state,
       elements,
-      icon: icons.computer,
       escapeHtml,
       humanize
     });
@@ -530,9 +535,17 @@
     } catch (_) {}
   });
 
-  elements.mobileAddButton.addEventListener("click", () => {
-    elements.addCard.scrollIntoView({ behavior: "smooth", block: "center" });
-    window.setTimeout(() => byId("peerAddress").focus(), 350);
+  elements.localAddresses.addEventListener("click", async (event) => {
+    const button = event.target.closest(".address-chip");
+    if (!button) return;
+    try {
+      await navigator.clipboard.writeText(button.textContent);
+      toast("Address copied");
+    } catch {
+      const selection = window.getSelection();
+      selection.selectAllChildren(button.querySelector("span"));
+      toast("Address selected. Use your copy shortcut to copy it.");
+    }
   });
 
   async function initialize() {

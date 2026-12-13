@@ -1,4 +1,11 @@
-@import "./styles/compact.css";
-@import url("./styles/diagnostics.css");
-@import url("./styles/updates.css");
+@import "./styles/foundation.css";
+@import "./styles/overview.css";
+@import "./styles/peers.css";
+@import "./styles/transfers.css";
+@import "./styles/audio.css";
+@import "./styles/settings.css";
+@import "./styles/diagnostics.css";
+@import "./styles/updates.css";
+@import "./styles/feedback.css";
 @import "./styles/permissions.css";
+@import "./styles/responsive.css";
