@@ -766,11 +766,24 @@ async fn busy_tcp_port_releases_udp_and_a_later_retry_starts_both_listeners_once
         .run_until(async {
             let directory = tempdir().unwrap();
             let mut engine = test_engine(directory.path(), vec![]);
-            let occupied = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
+            let mut available = None;
+            for _ in 0..16 {
+                let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
+                if let Ok(tcp) = TcpListener::bind(udp.local_addr().unwrap()).await {
+                    available = Some(tcp);
+                    break;
+                }
+            }
+            let occupied = available.expect("no port available for both UDP and TCP");
             let address = occupied.local_addr().unwrap();
             engine.settings.listen_port = address.port();
             engine.start_network().await;
-            assert!(engine.network_error.is_some());
+            assert!(
+                engine
+                    .network_error
+                    .as_deref()
+                    .is_some_and(|error| error.starts_with("cannot listen for connections"))
+            );
             assert!(engine.udp_sender.is_none());
             assert!(engine.network_tasks.is_empty());
             let free = UdpSocket::bind(address).await.unwrap();
