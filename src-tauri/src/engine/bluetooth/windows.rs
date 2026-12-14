@@ -109,6 +109,26 @@ impl Drop for Advertising {
     }
 }
 
+fn started(state: GattServiceProviderAdvertisementStatus) -> bool {
+    matches!(
+        state,
+        GattServiceProviderAdvertisementStatus::Started
+            | GattServiceProviderAdvertisementStatus::StartedWithoutAllAdvertisementData
+    )
+}
+
+async fn wait_for_advertisement(
+    mut read: impl FnMut() -> Result<GattServiceProviderAdvertisementStatus>,
+) -> Result<bool> {
+    for _ in 0..40 {
+        if started(read()?) {
+            return Ok(true);
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    Ok(started(read()?))
+}
+
 async fn advertise(
     channel: &Channel,
     status: &Status,
@@ -140,15 +160,15 @@ async fn advertise(
     }
     provider.StartAdvertisingWithParameters(&options)?;
     let advertising = Advertising(provider);
+    if !wait_for_advertisement(|| advertising.0.AdvertisementStatus()).await? {
+        status.set(6);
+        return Ok(());
+    }
     status.set(1);
     let mut subscribed = None;
     let mut nonce = 0;
     loop {
-        if matches!(
-            advertising.0.AdvertisementStatus()?,
-            GattServiceProviderAdvertisementStatus::Aborted
-                | GattServiceProviderAdvertisementStatus::Stopped
-        ) {
+        if !started(advertising.0.AdvertisementStatus()?) {
             status.set(6);
             return Ok(());
         }
@@ -168,6 +188,7 @@ async fn advertise(
             subscribed = Some(device);
             nonce = rand::random::<u64>().max(1);
             reply.store(0, Ordering::Release);
+            rx.borrow_and_update();
         }
         if usize::from(client.MaxNotificationSize()?) < SIZE {
             status.set(5);
@@ -181,6 +202,7 @@ async fn advertise(
             if rx.has_changed().is_err() {
                 return Ok(());
             }
+            rx.borrow_and_update();
             status.set(7);
             if !matches!(
                 timeout(
@@ -196,7 +218,7 @@ async fn advertise(
             sleep(Duration::from_millis(300)).await;
             continue;
         }
-        status.set(2);
+        status.set(Status::CONNECTED);
         match timeout(Duration::from_millis(500), rx.changed()).await {
             Err(_) => continue,
             Ok(Err(_)) => return Ok(()),
@@ -236,4 +258,29 @@ async fn notify(
         .NotifyValueForSubscribedClientAsync(&writer.DetachBuffer()?, client)?
         .await?;
     Ok(result.Status()? == GattCommunicationStatus::Success)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use GattServiceProviderAdvertisementStatus as State;
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_allows_the_initial_aborted_status_to_settle() {
+        let mut states = [State::Aborted, State::Created, State::Started].into_iter();
+        assert!(
+            wait_for_advertisement(|| Ok(states.next().unwrap()))
+                .await
+                .unwrap()
+        );
+        assert!(!started(State::Stopped));
+        assert!(started(State::StartedWithoutAllAdvertisementData));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permanent_failure_allows_a_bounded_retry() {
+        let start = tokio::time::Instant::now();
+        assert!(!wait_for_advertisement(|| Ok(State::Aborted)).await.unwrap());
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+    }
 }

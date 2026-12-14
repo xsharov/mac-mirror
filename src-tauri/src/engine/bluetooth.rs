@@ -79,6 +79,8 @@ impl Receiver {
 struct Status(Arc<AtomicU8>);
 
 impl Status {
+    const CONNECTED: u8 = 2;
+
     fn set(&self, value: u8) {
         self.0.store(value, Ordering::Relaxed);
     }
@@ -87,7 +89,7 @@ impl Status {
         match self.0.load(Ordering::Relaxed) {
             0 => "starting",
             1 => "waiting",
-            2 => "connected",
+            Self::CONNECTED => "connected",
             3 => "permission",
             4 => "poweredOff",
             5 => "packetSize",
@@ -200,6 +202,7 @@ impl Engine {
                 .connection_key_for_peer(id)
                 .and_then(|key| self.connections.get(&key))
                 .and_then(|conn| conn.bluetooth.as_ref())
+            && link.status.0.load(Ordering::Acquire) == Status::CONNECTED
         {
             link.radio.publish(transfer, sequence, time, total);
         }
@@ -218,7 +221,7 @@ impl Engine {
             return;
         };
         if let Some(nonce) = link.channel.verify(&packet) {
-            link.status.set(2);
+            link.status.set(Status::CONNECTED);
             self.send_control(
                 id,
                 super::WireMessage::BluetoothReady {
