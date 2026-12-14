@@ -34,13 +34,19 @@ impl Radio {
             peer,
             session,
         });
+        if cfg!(test) {
+            return Self {
+                handle: 0,
+                _callbacks: context,
+            };
+        }
         let handle = unsafe {
             mm_ble_start(
                 service.to_be_bytes().as_ptr(),
                 CHARACTERISTIC.to_be_bytes().as_ptr(),
                 (&*context as *const Context).cast(),
                 on_state,
-                on_motion,
+                on_packet,
             )
         };
         if handle.is_null() {
@@ -67,13 +73,13 @@ unsafe extern "C" fn on_state(raw: *const c_void, state: u8) {
     }
 }
 
-unsafe extern "C" fn on_motion(raw: *const c_void, bytes: *const u8, len: usize) {
+unsafe extern "C" fn on_packet(raw: *const c_void, bytes: *const u8, len: usize) {
     if bytes.is_null() || len != SIZE {
         return;
     }
     if let Some(context) = unsafe { raw.cast::<Context>().as_ref() } {
         let packet = unsafe { bytes.cast::<[u8; SIZE]>().read() };
-        let _ = context.sender.try_send(NetworkEvent::BluetoothMotion(
+        let _ = context.sender.try_send(NetworkEvent::BluetoothPacket(
             context.peer,
             context.session,
             packet,

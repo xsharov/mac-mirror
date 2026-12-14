@@ -75,8 +75,8 @@ impl Engine {
                 self.handle_input(address, datagram, arrival).await;
             }
             #[cfg(target_os = "macos")]
-            NetworkEvent::BluetoothMotion(id, session, packet) => {
-                self.consume_bluetooth(id, session, packet);
+            NetworkEvent::BluetoothPacket(id, session, packet) => {
+                self.consume_bluetooth(id, session, packet).await;
             }
             #[cfg(any(target_os = "macos", test))]
             NetworkEvent::ReturnEdge(handle) => {
@@ -425,7 +425,6 @@ impl Engine {
                 return;
             }
         } else {
-            diagnostics::count(Counter::ReliableReceived);
             if receiving
                 .last_reliable_sequence
                 .is_some_and(|last| sequence <= last)
@@ -433,6 +432,7 @@ impl Engine {
                 return;
             }
             receiving.last_reliable_sequence = Some(sequence);
+            diagnostics::count(Counter::ReliableReceived);
             receiving.udp_timing.interrupt();
             if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { time, .. }) = event
                 && let Some(delay) = receiving.key_timing.excess(time, std::time::Instant::now())

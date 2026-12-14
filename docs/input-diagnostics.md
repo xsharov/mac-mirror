@@ -50,7 +50,7 @@ Windows sends a zero-displacement, zero-timestamp motion datagram after handoff 
 
 ### Checking Bluetooth LE
 
-Enable **Bluetooth LE mouse** on both machines with a single local connection. The `bluetooth.state` event shows the local state. Windows advertises a session-specific service and waits for a subscription. Mac scans for that service and verifies a challenge, then confirms it over the existing control connection. Windows sends no movement until that confirmation arrives.
+Enable **Bluetooth LE mouse**, **Bluetooth LE keyboard** or both on the two machines with a single local connection. The `bluetooth.state` event reports the mouse in `state` and the keyboard in `keyboard`. Windows advertises a session-specific service. Mac subscribes and confirms a separate challenge for each enabled feature over the control connection. Each feature starts sending only after its own confirmation.
 
 Compare these per-second counters during the same handoff.
 
@@ -60,8 +60,12 @@ Compare these per-second counters during the same handoff.
 | `bluetoothReceived` | The Mac validated a motion notification for the current peer, session and handoff. Some of these arrive after UDP. |
 | `bluetoothApplied` | Bluetooth supplied a movement or idle marker to the Mac input queue. |
 | `bluetoothCovered` | The Mac skipped a UDP motion already covered by Bluetooth. This is not a packet loss count. |
+| `bluetoothKeysSent` | Windows completed a GATT keyboard notification. The TCP copy is queued first. |
+| `bluetoothKeysFirst` | The Mac accepted an in-order keyboard event over Bluetooth before TCP. |
 
-Use the local connection only on a trusted network. Bluetooth frames use authenticated encryption with key material derived from the two device IDs and session ID exchanged on the existing unencrypted LAN connection. This does not protect against a party observing or modifying the LAN session. The Bluetooth channel carries no key presses, buttons, clipboard data or audio.
+The mouse stream coalesces motion. Keyboard events use a separate bounded FIFO. When it fills or an event waits over 100 ms, TCP still carries the event. Authentication includes the previous reliable input sequence, so a key cannot overtake another key or a mouse button. The receiver counts each accepted reliable event once, regardless of transport.
+
+Use the local connection only on a trusted network. Bluetooth frames use authenticated encryption with key material derived from the two device IDs and session ID exchanged on the existing unencrypted LAN connection. This does not protect against a party observing or modifying the LAN session. The Bluetooth channel carries no mouse buttons, clipboard contents or audio. Keyboard notifications use a separate encryption key. Diagnostics record counts only.
 
 ## Loss of control
 

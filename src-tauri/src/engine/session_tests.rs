@@ -4,7 +4,7 @@ use tempfile::tempdir;
 #[path = "media_tests.rs"]
 mod media_tests;
 
-fn test_engine(path: &std::path::Path, peers: Vec<PeerConfig>) -> Engine {
+pub(super) fn test_engine(path: &std::path::Path, peers: Vec<PeerConfig>) -> Engine {
     let settings = AppSettings {
         peers,
         ..AppSettings::default()
@@ -44,6 +44,7 @@ async fn failed_saves_keep_the_running_configuration_intact() {
                 linear_mouse_movement: false,
                 predict_mouse_movement: false,
                 bluetooth_mouse: false,
+                bluetooth_keyboard: false,
                 mirror_media_keys: true,
                 windows_text_shortcuts: true,
                 windows_russian_layout: true,
@@ -68,12 +69,14 @@ async fn keyboard_settings_flow_from_the_ui_to_the_engine_and_disk() {
         assert_eq!(engine.snapshot.settings.mirror_media_keys, enabled);
         assert_eq!(engine.snapshot.settings.predict_mouse_movement, !enabled);
         assert_eq!(engine.snapshot.settings.bluetooth_mouse, enabled);
+        assert_eq!(engine.snapshot.settings.bluetooth_keyboard, enabled);
         assert_eq!(engine.snapshot.settings.windows_text_shortcuts, enabled);
         assert_eq!(engine.snapshot.settings.swap_command_control, enabled);
         assert_eq!(engine.snapshot.settings.windows_russian_layout, enabled);
         assert_eq!(engine.store.load().unwrap(), engine.snapshot.settings);
         payload["mirrorMediaKeys"] = serde_json::json!(!enabled);
         payload["predictMouseMovement"] = serde_json::json!(enabled);
+        payload["bluetoothKeyboard"] = serde_json::json!(!enabled);
         payload["bluetoothMouse"] = serde_json::json!(!enabled);
         payload["windowsTextShortcuts"] = serde_json::json!(!enabled);
         payload["swapCommandControl"] = serde_json::json!(!enabled);
@@ -218,7 +221,7 @@ async fn ignores_late_approval_after_disable_and_reenable() {
         .await;
 }
 
-async fn inbound(device_id: DeviceId, udp_port: u16) -> (TcpStream, NetworkEvent) {
+pub(super) async fn inbound(device_id: DeviceId, udp_port: u16) -> (TcpStream, NetworkEvent) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = TcpStream::connect(listener.local_addr().unwrap())
         .await

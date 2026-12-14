@@ -65,6 +65,9 @@ function fixture(role, phase) {
   if (innerWidth >= 1000) {
     snapshot.settings.bluetoothMouse = true;
     snapshot.bluetoothMouseStatus = "connected";
+  } else {
+    snapshot.settings.bluetoothKeyboard = true;
+    snapshot.bluetoothKeyboardStatus = "connected";
   }
   window.addEventListener("error", (e) => issues.push(e.message));
   window.addEventListener("unhandledrejection", (e) => issues.push(String(e.reason)));
@@ -470,6 +473,9 @@ function fixture(role, phase) {
       check(find("#bluetoothMouseInput").checked === (innerWidth >= 1000), "Bluetooth preference changed");
       check(find("#bluetoothMouseStatus").textContent.includes("Bluetooth connected") === (innerWidth >= 1000), "Incorrect Bluetooth status");
       await click('label[for="bluetoothMouseInput"]');
+      check(find("#bluetoothKeyboardInput").checked === (innerWidth < 1000), "Bluetooth keyboard must be independent of mouse");
+      check(find("#bluetoothKeyboardStatus").textContent.includes("Bluetooth connected") === (innerWidth < 1000), "Incorrect Bluetooth keyboard status");
+      await click('label[for="bluetoothKeyboardInput"]');
       if (role === "sender") {
         const prediction = find("#predictMouseMovementInput");
         check(prediction.checked && !prediction.disabled, "Mouse prediction should default on");
@@ -505,6 +511,7 @@ function fixture(role, phase) {
       check(saved?.clipboardShortcuts.copy === beforeSwap[0] && saved?.clipboardShortcuts.paste === beforeSwap[1], "Command swap overwrote clipboard shortcuts");
       check(saved?.linearMouseMovement && saved?.clipboardEnabled, "Other input preferences changed");
       check(saved?.predictMouseMovement === (role !== "sender"), "Prediction preference was not saved");
+      check(saved?.bluetoothKeyboard === (innerWidth >= 1000), "Bluetooth keyboard preference was not saved");
       check(saved?.bluetoothMouse === (innerWidth < 1000), "Bluetooth preference was not saved");
       check(!("universalControl" in saved), "Stored a macOS system preference in the app config");
       check(input.checked !== initiallyEnabled, "Snapshot reset the saved " + option);

@@ -34,7 +34,9 @@
     linearMouseMovementInput: byId("linearMouseMovementInput"),
     predictMouseMovementInput: byId("predictMouseMovementInput"),
     bluetoothMouseInput: byId("bluetoothMouseInput"),
+    bluetoothKeyboardInput: byId("bluetoothKeyboardInput"),
     bluetoothMouseStatus: byId("bluetoothMouseStatus"),
+    bluetoothKeyboardStatus: byId("bluetoothKeyboardStatus"),
     mirrorMediaKeysInput: byId("mirrorMediaKeysInput"),
     windowsTextShortcutsInput: byId("windowsTextShortcutsInput"),
     windowsRussianLayoutInput: byId("windowsRussianLayoutInput"),
@@ -186,6 +188,7 @@
         linearMouseMovement: value(settings, "linearMouseMovement", "linear_mouse_movement") !== false,
         predictMouseMovement: value(settings, "predictMouseMovement", "predict_mouse_movement") !== false,
         bluetoothMouse: value(settings, "bluetoothMouse", "bluetooth_mouse") === true,
+        bluetoothKeyboard: value(settings, "bluetoothKeyboard", "bluetooth_keyboard") === true,
         mirrorMediaKeys: value(settings, "mirrorMediaKeys", "mirror_media_keys") === true,
         windowsTextShortcuts: value(settings, "windowsTextShortcuts", "windows_text_shortcuts") === true,
         windowsRussianLayout: value(settings, "windowsRussianLayout", "windows_russian_layout") === true
@@ -195,6 +198,7 @@
       transfers: asArray(value(snapshot, "transfers", "fileTransfers", "file_transfers")).map(normalizeTransfer),
       localAddresses: addresses,
       bluetoothMouseStatus: text(value(snapshot, "bluetoothMouseStatus", "bluetooth_mouse_status"), "off"),
+      bluetoothKeyboardStatus: text(value(snapshot, "bluetoothKeyboardStatus", "bluetooth_keyboard_status"), "off"),
       captureReady: value(snapshot, "captureReady", "capture_ready") !== false,
       emulationReady: value(snapshot, "emulationReady", "emulation_ready") !== false,
       activePeer: text(value(snapshot, "activePeer", "active_peer")),
@@ -350,6 +354,7 @@
     elements.predictMouseMovementInput.checked = settings.predictMouseMovement;
     elements.predictMouseMovementInput.disabled = !settings.linearMouseMovement;
     elements.bluetoothMouseInput.checked = settings.bluetoothMouse;
+    elements.bluetoothKeyboardInput.checked = settings.bluetoothKeyboard;
     elements.mirrorMediaKeysInput.checked = settings.mirrorMediaKeys;
     elements.windowsTextShortcutsInput.checked = settings.windowsTextShortcuts;
     elements.windowsRussianLayoutInput.checked = settings.windowsRussianLayout;
@@ -380,6 +385,7 @@
     multiplePeers: "Connect only one computer to use Bluetooth",
     starting: "Starting Bluetooth…",
     verifying: "Checking the Bluetooth connection…",
+    waitingForFeature: "Waiting for this option on the other computer",
     waiting: isMac ? "Looking for the connected PC…" : "Waiting for the Mac to subscribe…",
     connected: "Bluetooth connected",
     permission: "Allow Mac Mirror in Privacy & Security → Bluetooth",
@@ -405,8 +411,10 @@
       humanize
     });
     renderSettings(snapshot.settings);
-    const status = bluetoothStatus[snapshot.bluetoothMouseStatus] || bluetoothStatus.unavailable;
-    if (elements.bluetoothMouseStatus.textContent !== status) elements.bluetoothMouseStatus.textContent = status;
+    for (const field of ["bluetoothMouseStatus", "bluetoothKeyboardStatus"]) {
+      const status = bluetoothStatus[snapshot[field]] || bluetoothStatus.unavailable;
+      if (elements[field].textContent !== status) elements[field].textContent = status;
+    }
     if (snapshot.lastError && snapshot.lastError !== state.lastPollError) {
       state.lastPollError = snapshot.lastError;
       toast(snapshot.lastError, true);
@@ -486,6 +494,7 @@
       linearMouseMovement: elements.linearMouseMovementInput.checked,
       predictMouseMovement: elements.predictMouseMovementInput.checked,
       bluetoothMouse: elements.bluetoothMouseInput.checked,
+      bluetoothKeyboard: elements.bluetoothKeyboardInput.checked,
       mirrorMediaKeys: elements.mirrorMediaKeysInput.checked,
       windowsTextShortcuts: elements.windowsTextShortcutsInput.checked,
       windowsRussianLayout: elements.windowsRussianLayoutInput.checked

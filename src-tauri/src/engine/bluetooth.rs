@@ -75,25 +75,49 @@ impl Receiver {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Feature {
+    Mouse = 16,
+    Keyboard = 32,
+}
+
+impl Feature {
+    fn enabled(self, settings: &crate::model::AppSettings) -> bool {
+        match self {
+            Self::Mouse => settings.bluetooth_mouse,
+            Self::Keyboard => settings.bluetooth_keyboard,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Status(Arc<AtomicU8>);
 
 impl Status {
-    const CONNECTED: u8 = 2;
-
     fn set(&self, value: u8) {
-        self.0.store(value, Ordering::Relaxed);
+        self.0.store(value, Ordering::Release);
     }
 
-    fn label(&self) -> &'static str {
-        match self.0.load(Ordering::Relaxed) {
+    fn confirm(&self, feature: Feature) {
+        self.0.fetch_or(feature as u8, Ordering::AcqRel);
+    }
+
+    fn ready(&self, feature: Feature) -> bool {
+        self.0.load(Ordering::Acquire) & feature as u8 != 0
+    }
+
+    fn label(&self, feature: Feature) -> &'static str {
+        if self.ready(feature) {
+            return "connected";
+        }
+        match self.0.load(Ordering::Acquire) {
             0 => "starting",
             1 => "waiting",
-            Self::CONNECTED => "connected",
             3 => "permission",
             4 => "poweredOff",
             5 => "packetSize",
             7 => "verifying",
+            16.. => "waitingForFeature",
             _ => "unavailable",
         }
     }
@@ -118,18 +142,23 @@ impl Link {
 
 impl Engine {
     pub(super) fn sync_bluetooth(&mut self) {
-        let previous = self.snapshot.bluetooth_mouse_status;
-        self.refresh_bluetooth();
-        if previous != self.snapshot.bluetooth_mouse_status {
+        let (mouse, keyboard) = self.bluetooth_statuses();
+        if mouse != self.snapshot.bluetooth_mouse_status
+            || keyboard != self.snapshot.bluetooth_keyboard_status
+        {
+            self.snapshot.bluetooth_mouse_status = mouse;
+            self.snapshot.bluetooth_keyboard_status = keyboard;
             super::diagnostics::event(
                 "bluetooth.state",
-                serde_json::json!({"state":self.snapshot.bluetooth_mouse_status}),
+                serde_json::json!({"state":mouse,"keyboard":keyboard}),
             );
         }
     }
 
-    fn refresh_bluetooth(&mut self) {
-        let status = if !self.settings.bluetooth_mouse {
+    fn bluetooth_statuses(&mut self) -> (&'static str, &'static str) {
+        let mouse = self.settings.bluetooth_mouse;
+        let keyboard = self.settings.bluetooth_keyboard;
+        let status = if !mouse && !keyboard {
             "off"
         } else if self.connections.is_empty() {
             "waitingForPeer"
@@ -145,7 +174,7 @@ impl Engine {
                 );
                 let status = Status::default();
                 #[cfg(windows)]
-                let radio = Radio::start(channel, status.clone());
+                let radio = Radio::start(channel, status.clone(), mouse, keyboard);
                 #[cfg(target_os = "macos")]
                 let radio = Radio::start(
                     channel.service,
@@ -164,15 +193,46 @@ impl Engine {
                     radio,
                 });
             }
-            self.snapshot.bluetooth_mouse_status =
-                connection.bluetooth.as_ref().unwrap().status.label();
-            return;
+            let link = connection.bluetooth.as_ref().unwrap();
+            let label = |feature: Feature| {
+                if feature.enabled(&self.settings) {
+                    link.status.label(feature)
+                } else {
+                    "off"
+                }
+            };
+            return (label(Feature::Mouse), label(Feature::Keyboard));
         };
-        if self.snapshot.bluetooth_mouse_status != status {
-            for connection in self.connections.values_mut() {
-                connection.bluetooth = None;
-            }
-            self.snapshot.bluetooth_mouse_status = status;
+        for connection in self.connections.values_mut() {
+            connection.bluetooth = None;
+        }
+        (
+            if mouse { status } else { "off" },
+            if keyboard { status } else { "off" },
+        )
+    }
+
+    #[cfg(windows)]
+    fn bluetooth_sender(&self, id: DeviceId, feature: Feature) -> Option<&Radio> {
+        if self.connections.len() != 1 {
+            return None;
+        }
+        let connection = self.connections.get(&self.connection_key_for_peer(id)?)?;
+        let link = connection.bluetooth.as_ref()?;
+        (!connection.control_failed.get() && link.status.ready(feature)).then_some(&link.radio)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn publish_key(
+        &self,
+        id: DeviceId,
+        transfer: u64,
+        sequence: u64,
+        previous: Option<u64>,
+        key: crate::protocol::KeyboardEvent,
+    ) {
+        if let Some(radio) = self.bluetooth_sender(id, Feature::Keyboard) {
+            radio.publish_key(transfer, sequence, previous, key);
         }
     }
 
@@ -197,19 +257,18 @@ impl Engine {
         };
         control.bluetooth_total.add(dx, dy);
         let total = control.bluetooth_total;
-        if self.connections.len() == 1
-            && let Some(link) = self
-                .connection_key_for_peer(id)
-                .and_then(|key| self.connections.get(&key))
-                .and_then(|conn| conn.bluetooth.as_ref())
-            && link.status.0.load(Ordering::Acquire) == Status::CONNECTED
-        {
-            link.radio.publish(transfer, sequence, time, total);
+        if let Some(radio) = self.bluetooth_sender(id, Feature::Mouse) {
+            radio.publish(transfer, sequence, time, total);
         }
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn consume_bluetooth(&mut self, id: DeviceId, session: SessionId, packet: Packet) {
+    pub(super) async fn consume_bluetooth(
+        &mut self,
+        id: DeviceId,
+        session: SessionId,
+        packet: Packet,
+    ) {
         if self.connections.len() != 1 || !self.valid_session(id, session) {
             return;
         }
@@ -220,8 +279,11 @@ impl Engine {
         else {
             return;
         };
-        if let Some(nonce) = link.channel.verify(&packet) {
-            link.status.set(Status::CONNECTED);
+        if let Some((feature, nonce)) = link.channel.verify(&packet) {
+            if !feature.enabled(&self.settings) {
+                return;
+            }
+            link.status.confirm(feature);
             self.send_control(
                 id,
                 super::WireMessage::BluetoothReady {
@@ -234,7 +296,28 @@ impl Engine {
         let Some(receiving) = self.receiving.as_mut().filter(|r| r.device_id == id) else {
             return;
         };
-        let Some((seq, time, total)) = link.channel.open(receiving.transfer_id, packet) else {
+        let transfer = receiving.transfer_id;
+        if self.settings.bluetooth_keyboard
+            && link.status.ready(Feature::Keyboard)
+            && let Some((seq, key)) =
+                link.channel
+                    .open_key(transfer, receiving.last_reliable_sequence, packet)
+        {
+            super::diagnostics::count(super::Counter::BluetoothKeysFirst);
+            self.consume_input(
+                id,
+                transfer,
+                seq,
+                crate::protocol::InputEvent::Keyboard(key),
+                None,
+            )
+            .await;
+            return;
+        }
+        if !self.settings.bluetooth_mouse || !link.status.ready(Feature::Mouse) {
+            return;
+        }
+        let Some((seq, time, total)) = link.channel.open(transfer, packet) else {
             return;
         };
         super::diagnostics::count(super::Counter::BluetoothReceived);

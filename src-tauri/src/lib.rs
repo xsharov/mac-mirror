@@ -85,6 +85,8 @@ pub(crate) struct SettingsRequest {
     #[serde(default)]
     bluetooth_mouse: bool,
     #[serde(default)]
+    bluetooth_keyboard: bool,
+    #[serde(default)]
     mirror_media_keys: bool,
     #[serde(default)]
     windows_text_shortcuts: bool,

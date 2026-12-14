@@ -214,6 +214,7 @@ impl Engine {
             linear_mouse_movement,
             predict_mouse_movement,
             bluetooth_mouse,
+            bluetooth_keyboard,
             mirror_media_keys,
             windows_text_shortcuts,
             windows_russian_layout,
@@ -232,12 +233,20 @@ impl Engine {
             linear_mouse_movement,
             predict_mouse_movement,
             bluetooth_mouse,
+            bluetooth_keyboard,
             mirror_media_keys,
             windows_text_shortcuts,
             windows_russian_layout,
             ..self.settings.clone()
         };
         self.persist(&settings)?;
+        if self.settings.bluetooth_mouse != bluetooth_mouse
+            || self.settings.bluetooth_keyboard != bluetooth_keyboard
+        {
+            for connection in self.connections.values_mut() {
+                connection.bluetooth = None;
+            }
+        }
         self.settings = settings;
         if let Some(clipboard) = &self.clipboard {
             let _ = clipboard.set_enabled(clipboard_enabled);

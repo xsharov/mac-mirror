@@ -70,6 +70,8 @@ impl Engine {
             motion_idle_at: None,
             #[cfg(windows)]
             bluetooth_total: Default::default(),
+            #[cfg(windows)]
+            last_reliable_sequence: None,
             pressed_keys: HashSet::new(),
             pending_inputs: Vec::new(),
         });

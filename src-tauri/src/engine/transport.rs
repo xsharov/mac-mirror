@@ -23,6 +23,18 @@ impl Engine {
                 event,
             },
         );
+        #[cfg(windows)]
+        if let Some(control) = self.control.as_mut()
+            && control.active_peer == id
+            && control.transfer_id == transfer_id
+        {
+            let previous = control.last_reliable_sequence.replace(sequence);
+            if self.settings.bluetooth_keyboard
+                && let protocol::InputEvent::Keyboard(key) = event
+            {
+                self.publish_key(id, transfer_id, sequence, previous, key);
+            }
+        }
     }
 
     fn send_control(&self, id: DeviceId, message: WireMessage) {

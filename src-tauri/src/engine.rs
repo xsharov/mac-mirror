@@ -90,6 +90,7 @@ pub struct EngineSnapshot {
     pub capture_ready: bool,
     pub emulation_ready: bool,
     pub bluetooth_mouse_status: &'static str,
+    pub bluetooth_keyboard_status: &'static str,
     pub active_peer: Option<DeviceId>,
     pub controlled_by: Option<DeviceId>,
     pub transfers: Vec<FileTransferSnapshot>,
@@ -113,6 +114,7 @@ impl EngineSnapshot {
             capture_ready: false,
             emulation_ready: false,
             bluetooth_mouse_status: "off",
+            bluetooth_keyboard_status: "off",
             active_peer: None,
             controlled_by: None,
             transfers: Vec::new(),
@@ -278,7 +280,7 @@ enum NetworkEvent {
     Disconnected(DeviceId, SessionId, String),
     Input(SocketAddr, InputDatagram, motion_timing::Arrival),
     #[cfg(target_os = "macos")]
-    BluetoothMotion(DeviceId, SessionId, bluetooth::Packet),
+    BluetoothPacket(DeviceId, SessionId, bluetooth::Packet),
     #[cfg(any(target_os = "macos", test))]
     ReturnEdge(EmulationHandle),
     InboundTransfer {
@@ -337,6 +339,8 @@ struct ControlState {
     motion_idle_at: Option<tokio::time::Instant>,
     #[cfg(windows)]
     bluetooth_total: bluetooth::Total,
+    #[cfg(windows)]
+    last_reliable_sequence: Option<u64>,
     pressed_keys: HashSet<u32>,
     pending_inputs: Vec<protocol::InputEvent>,
 }

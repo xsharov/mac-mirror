@@ -156,6 +156,7 @@ mod tests {
         assert!(!settings.mirror_media_keys);
         assert!(!settings.windows_text_shortcuts);
         assert!(!settings.swap_command_control);
+        assert!(!settings.bluetooth_keyboard);
         assert!(!settings.windows_russian_layout);
         let mut legacy = serde_json::to_value(&settings).unwrap();
         let fields = legacy.as_object_mut().unwrap();
@@ -176,6 +177,7 @@ mod tests {
             migrated.mirror_media_keys = media;
             migrated.windows_text_shortcuts = text;
             migrated.swap_command_control = russian;
+            migrated.bluetooth_keyboard = russian;
             migrated.windows_russian_layout = russian;
             store.save(&migrated).unwrap();
             assert_eq!(store.load().unwrap(), migrated);
