@@ -78,17 +78,65 @@ impl ShortcutTarget {
     }
 }
 
-fn translate_keyboard_shortcuts(
-    state: &mut ClipboardShortcutState,
-    event: protocol::InputEvent,
-    settings: &AppSettings,
-) -> Vec<protocol::InputEvent> {
-    state.windows_text_shortcuts = cfg!(target_os = "macos") && settings.windows_text_shortcuts;
-    state.translate(
-        event,
-        settings.clipboard_shortcuts,
-        native_shortcut_modifier(),
-    )
+fn swap_command_control(mut event: protocol::InputEvent) -> protocol::InputEvent {
+    use protocol::{
+        InputEvent::Keyboard,
+        KeyboardEvent::{Key, Modifiers},
+    };
+    match &mut event {
+        Keyboard(Key { key, .. }) => {
+            *key = match *key {
+                SHORTCUT_LEFT_CONTROL => SHORTCUT_LEFT_META,
+                SHORTCUT_RIGHT_CONTROL => SHORTCUT_RIGHT_META,
+                SHORTCUT_LEFT_META => SHORTCUT_LEFT_CONTROL,
+                SHORTCUT_RIGHT_META => SHORTCUT_RIGHT_CONTROL,
+                other => other,
+            };
+        }
+        Keyboard(Modifiers {
+            depressed,
+            latched,
+            locked,
+            ..
+        }) => {
+            for mask in [depressed, latched, locked] {
+                if (*mask & SHORTCUT_XKB_CONTROL_MASK != 0) != (*mask & SHORTCUT_XKB_META_MASK != 0)
+                {
+                    *mask ^= SHORTCUT_XKB_CONTROL_MASK | SHORTCUT_XKB_META_MASK;
+                }
+            }
+        }
+        _ => {}
+    }
+    event
+}
+
+impl ReceivingState {
+    fn translate_input(
+        &mut self,
+        event: protocol::InputEvent,
+        settings: &AppSettings,
+    ) -> Vec<protocol::InputEvent> {
+        let native = native_shortcut_modifier();
+        let (event, shortcuts) = if settings.swap_command_control {
+            (
+                swap_command_control(event),
+                ClipboardShortcuts {
+                    copy: native,
+                    paste: native,
+                },
+            )
+        } else {
+            (event, settings.clipboard_shortcuts)
+        };
+        self.shortcut_state.windows_text_shortcuts = cfg!(target_os = "macos")
+            && settings.windows_text_shortcuts
+            && !settings.swap_command_control;
+        translate_layout_input(&mut self.layout_switch, event, settings)
+            .into_iter()
+            .flat_map(|event| self.shortcut_state.translate(event, shortcuts, native))
+            .collect()
+    }
 }
 
 impl ClipboardShortcutState {
@@ -148,6 +196,22 @@ impl ClipboardShortcutState {
             self.consumed_modifiers |=
                 active.pending_source | active.forwarded_source | active.consumed_source;
         }
+    }
+
+    fn paste_events(&self) -> Vec<protocol::InputEvent> {
+        let native = native_shortcut_modifier();
+        let modifier = shortcut_left_modifier_key(native);
+        let held = self.forwarded_modifiers & shortcut_modifier_mask(native) != 0;
+        let mut events = Vec::with_capacity(4);
+        if !held {
+            events.push(shortcut_key_input(0, modifier, 1));
+        }
+        events.push(shortcut_key_input(0, SHORTCUT_KEY_V, 1));
+        events.push(shortcut_key_input(0, SHORTCUT_KEY_V, 0));
+        if !held {
+            events.push(shortcut_key_input(0, modifier, 0));
+        }
+        events
     }
 
     fn translate(

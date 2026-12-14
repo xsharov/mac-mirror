@@ -64,22 +64,19 @@ impl Engine {
     }
 
     fn complete_deferred_file_paste(&mut self, transfer_id: FileTransferId) {
-        let handle = self.receiving.as_mut().and_then(|receiving| {
+        let pending = self.receiving.as_mut().and_then(|receiving| {
             (receiving.deferred_file_paste == Some(transfer_id)).then(|| {
                 receiving.deferred_file_paste = None;
-                receiving.return_handle
+                (
+                    receiving.return_handle,
+                    receiving.shortcut_state.paste_events(),
+                )
             })
         });
-        let (Some(handle), Some(emulation)) = (handle, self.emulation.as_ref()) else {
+        let (Some((handle, events)), Some(emulation)) = (pending, self.emulation.as_ref()) else {
             return;
         };
-        let modifier = shortcut_left_modifier_key(native_shortcut_modifier());
-        for event in [
-            shortcut_key_input(0, modifier, 1),
-            shortcut_key_input(0, SHORTCUT_KEY_V, 1),
-            shortcut_key_input(0, SHORTCUT_KEY_V, 0),
-            shortcut_key_input(0, modifier, 0),
-        ] {
+        for event in events {
             let _ = emulation.consume(normalize_emulated_input(event).into(), handle);
         }
     }

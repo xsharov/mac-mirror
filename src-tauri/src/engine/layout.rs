@@ -38,9 +38,9 @@ const XKB_ALT_MASK: u32 = 1 << 3;
 fn translate_layout_input(
     state: &mut LayoutSwitchState,
     event: protocol::InputEvent,
-    enabled: bool,
+    settings: &AppSettings,
 ) -> Vec<protocol::InputEvent> {
-    if !enabled {
+    if !settings.windows_layout_switch {
         let mut events = state.flush_pending();
         events.push(event);
         return events;
@@ -59,7 +59,7 @@ fn translate_layout_input(
                 }
             } else {
                 let mut events = state.flush_pending();
-                if let Some(bit) = control_bit(key) {
+                if let Some(bit) = control_bit(key, settings.swap_command_control) {
                     if key_state == 0 {
                         state.controls &= !bit;
                     } else {
@@ -103,7 +103,7 @@ fn translate_layout_input(
 fn translate_layout_input(
     _state: &mut LayoutSwitchState,
     event: protocol::InputEvent,
-    _enabled: bool,
+    _settings: &AppSettings,
 ) -> Vec<protocol::InputEvent> {
     vec![event]
 }
@@ -232,10 +232,12 @@ fn candidate_bit(key: u32) -> Option<u8> {
 }
 
 #[cfg(target_os = "macos")]
-fn control_bit(key: u32) -> Option<u8> {
+fn control_bit(key: u32, swapped: bool) -> Option<u8> {
     match key {
         LEFT_CONTROL => Some(0b01),
         RIGHT_CONTROL => Some(0b10),
+        SHORTCUT_LEFT_META if swapped => Some(0b100),
+        SHORTCUT_RIGHT_META if swapped => Some(0b1000),
         _ => None,
     }
 }

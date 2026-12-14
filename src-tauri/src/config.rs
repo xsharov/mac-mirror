@@ -155,11 +155,13 @@ mod tests {
         let settings = store.load_or_create().unwrap();
         assert!(!settings.mirror_media_keys);
         assert!(!settings.windows_text_shortcuts);
+        assert!(!settings.swap_command_control);
         assert!(!settings.windows_russian_layout);
         let mut legacy = serde_json::to_value(&settings).unwrap();
         let fields = legacy.as_object_mut().unwrap();
         fields.remove("mirrorMediaKeys");
         fields.remove("windowsTextShortcuts");
+        fields.remove("swapCommandControl");
         fields.remove("windowsRussianLayout");
         fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
         let mut migrated = store.load().unwrap();
@@ -173,6 +175,7 @@ mod tests {
         ] {
             migrated.mirror_media_keys = media;
             migrated.windows_text_shortcuts = text;
+            migrated.swap_command_control = russian;
             migrated.windows_russian_layout = russian;
             store.save(&migrated).unwrap();
             assert_eq!(store.load().unwrap(), migrated);

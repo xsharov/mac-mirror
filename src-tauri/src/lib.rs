@@ -74,6 +74,8 @@ pub(crate) struct SettingsRequest {
     clipboard_enabled: bool,
     #[serde(default)]
     clipboard_shortcuts: ClipboardShortcuts,
+    #[serde(default)]
+    swap_command_control: bool,
     #[serde(default = "enabled_by_default")]
     windows_layout_switch: bool,
     #[serde(default = "enabled_by_default")]

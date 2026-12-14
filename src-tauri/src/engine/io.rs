@@ -451,17 +451,7 @@ impl Engine {
                 receiving.pressed_buttons.insert(button);
             }
         }
-        let layout_events = translate_layout_input(
-            &mut receiving.layout_switch,
-            event,
-            self.settings.windows_layout_switch,
-        );
-        let mut events = layout_events
-            .into_iter()
-            .flat_map(|event| {
-                translate_keyboard_shortcuts(&mut receiving.shortcut_state, event, &self.settings)
-            })
-            .collect::<Vec<_>>();
+        let mut events = receiving.translate_input(event, &self.settings);
         let shortcut_action = receiving.shortcut_state.take_action();
         if shortcut_action == Some(ClipboardShortcutAction::Paste)
             && let Some(transfer_id) = self.pending_incoming_file_clipboard()

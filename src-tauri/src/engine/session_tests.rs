@@ -39,6 +39,7 @@ async fn failed_saves_keep_the_running_configuration_intact() {
                 listen_port: 3000,
                 clipboard_enabled: false,
                 clipboard_shortcuts: ClipboardShortcuts::default(),
+                swap_command_control: true,
                 windows_layout_switch: false,
                 linear_mouse_movement: false,
                 predict_mouse_movement: false,
@@ -68,12 +69,14 @@ async fn keyboard_settings_flow_from_the_ui_to_the_engine_and_disk() {
         assert_eq!(engine.snapshot.settings.predict_mouse_movement, !enabled);
         assert_eq!(engine.snapshot.settings.bluetooth_mouse, enabled);
         assert_eq!(engine.snapshot.settings.windows_text_shortcuts, enabled);
+        assert_eq!(engine.snapshot.settings.swap_command_control, enabled);
         assert_eq!(engine.snapshot.settings.windows_russian_layout, enabled);
         assert_eq!(engine.store.load().unwrap(), engine.snapshot.settings);
         payload["mirrorMediaKeys"] = serde_json::json!(!enabled);
         payload["predictMouseMovement"] = serde_json::json!(enabled);
         payload["bluetoothMouse"] = serde_json::json!(!enabled);
         payload["windowsTextShortcuts"] = serde_json::json!(!enabled);
+        payload["swapCommandControl"] = serde_json::json!(!enabled);
         payload["windowsRussianLayout"] = serde_json::json!(!enabled);
     }
 }

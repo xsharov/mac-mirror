@@ -240,7 +240,11 @@
                 <label class="field field-port"><span>Port</span><input id="listenPortInput" name="listenPort" type="number" inputmode="numeric" min="1" max="65535" required></label>
               </div>
               <label class="toggle-row" for="clipboardInput"><span><strong>Share clipboard</strong><small>Text, images, files, and folders.</small></span><span class="switch"><input id="clipboardInput" name="clipboardEnabled" type="checkbox"><span></span></span></label>
-              <div class="shortcut-settings">
+              <label class="toggle-row" for="swapCommandControlInput">
+                <span><strong>Swap Command and Ctrl</strong><small id="swapCommandControlHint">Swap Ctrl and Command / Win for all incoming shortcuts and clicks.</small></span>
+                <span class="switch"><input id="swapCommandControlInput" name="swapCommandControl" type="checkbox"><span></span></span>
+              </label>
+              <div class="shortcut-settings" id="clipboardShortcutSettings">
                 <div class="shortcut-settings-heading"><strong>Copy and paste</strong><small>Use the same pair on both devices.</small></div>
                 <div class="shortcut-grid">
                   <label class="field"><span>Copy</span><select id="copyShortcutInput" name="copyShortcut"><option value="control">Ctrl + C</option><option value="meta">Command / Win + C</option></select></label>

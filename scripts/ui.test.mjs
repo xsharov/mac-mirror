@@ -459,6 +459,13 @@ function fixture(role, phase) {
       check(find("#windowsKeyboardSettings").hidden === (role !== "receiver"), "Windows shortcuts on the wrong platform");
       check(find("#windowsTextShortcutsSetting").hidden === (role !== "sender"), "Text shortcuts on the wrong platform");
       check(find("#windowsRussianLayoutSetting").hidden === (role !== "sender"), "Russian PC layout on the wrong platform");
+      const swap = find("#swapCommandControlInput");
+      check(!swap.checked, "Command swap must default off");
+      const beforeSwap = [find("#copyShortcutInput").value, find("#pasteShortcutInput").value];
+      await click('label[for="swapCommandControlInput"]');
+      check(swap.checked && find("#clipboardShortcutSettings").hidden && find("#windowsTextShortcutsSetting").hidden, "Swap left conflicting shortcuts active");
+      await click('label[for="swapCommandControlInput"]');
+      check(!find("#clipboardShortcutSettings").hidden && find("#windowsTextShortcutsSetting").hidden === (role !== "sender"), "Swap did not restore shortcut controls");
       check(find("#predictMouseMovementSetting").hidden === (role !== "sender"), "Mouse prediction on the wrong platform");
       check(find("#bluetoothMouseInput").checked === (innerWidth >= 1000), "Bluetooth preference changed");
       check(find("#bluetoothMouseStatus").textContent.includes("Bluetooth connected") === (innerWidth >= 1000), "Incorrect Bluetooth status");
@@ -490,9 +497,12 @@ function fixture(role, phase) {
         await click('label[for="windowsRussianLayoutInput"]');
         check(find("#windowsRussianLayoutInput").checked === initiallyEnabled, "Russian PC layout did not change");
       }
+      await click('label[for="swapCommandControlInput"]');
       await click('#settingsForm button[type="submit"]');
       const saved = calls.find(({name}) => name === "update_settings")?.args.request;
       check(saved?.[option] === !initiallyEnabled, "Setting was not saved " + option);
+      check(saved?.swapCommandControl === true && swap.checked, "Command swap was not saved");
+      check(saved?.clipboardShortcuts.copy === beforeSwap[0] && saved?.clipboardShortcuts.paste === beforeSwap[1], "Command swap overwrote clipboard shortcuts");
       check(saved?.linearMouseMovement && saved?.clipboardEnabled, "Other input preferences changed");
       check(saved?.predictMouseMovement === (role !== "sender"), "Prediction preference was not saved");
       check(saved?.bluetoothMouse === (innerWidth < 1000), "Bluetooth preference was not saved");

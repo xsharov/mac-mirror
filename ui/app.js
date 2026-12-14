@@ -27,6 +27,7 @@
     deviceNameInput: byId("deviceNameInput"),
     listenPortInput: byId("listenPortInput"),
     clipboardInput: byId("clipboardInput"),
+    swapCommandControlInput: byId("swapCommandControlInput"),
     copyShortcutInput: byId("copyShortcutInput"),
     pasteShortcutInput: byId("pasteShortcutInput"),
     windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
@@ -95,7 +96,16 @@
   elements.linearMouseMovementInput.addEventListener("change", () => {
     elements.predictMouseMovementInput.disabled = !elements.linearMouseMovementInput.checked;
   });
-  byId("windowsTextShortcutsSetting").hidden = !isMac;
+  function renderModifierOptions() {
+    const swapped = elements.swapCommandControlInput.checked;
+    byId("clipboardShortcutSettings").hidden = swapped;
+    byId("windowsTextShortcutsSetting").hidden = !isMac || swapped;
+    byId("swapCommandControlHint").textContent = isMac
+      ? "Incoming Ctrl becomes ⌘ and Win becomes Control, including clicks. Overrides copy, paste and Windows text shortcuts."
+      : "Incoming ⌘ becomes Ctrl and Control becomes Win, including clicks. Overrides copy and paste shortcuts.";
+  }
+  elements.swapCommandControlInput.addEventListener("change", renderModifierOptions);
+  renderModifierOptions();
   byId("windowsRussianLayoutSetting").hidden = !isMac;
   const defaultShortcutModifier = isMac ? "meta" : "control";
   const shortcutModifier = (input) => input === "meta" ? "meta" : input === "control" ? "control" : defaultShortcutModifier;
@@ -167,6 +177,7 @@
         deviceName: text(value(settings, "deviceName", "device_name", "name"), "This computer"),
         listenPort: numeric(value(settings, "listenPort", "listen_port", "port")) || 4242,
         clipboardEnabled: value(settings, "clipboardEnabled", "clipboard_enabled") !== false,
+        swapCommandControl: value(settings, "swapCommandControl", "swap_command_control") === true,
         clipboardShortcuts: {
           copy: shortcutModifier(value(clipboardShortcuts, "copy")),
           paste: shortcutModifier(value(clipboardShortcuts, "paste"))
@@ -330,6 +341,8 @@
     elements.deviceNameInput.value = settings.deviceName;
     elements.listenPortInput.value = settings.listenPort;
     elements.clipboardInput.checked = settings.clipboardEnabled;
+    elements.swapCommandControlInput.checked = settings.swapCommandControl;
+    renderModifierOptions();
     elements.copyShortcutInput.value = settings.clipboardShortcuts.copy;
     elements.pasteShortcutInput.value = settings.clipboardShortcuts.paste;
     elements.windowsLayoutSwitchInput.checked = settings.windowsLayoutSwitch;
@@ -464,6 +477,7 @@
       deviceName: elements.deviceNameInput.value.trim(),
       listenPort: Number(elements.listenPortInput.value),
       clipboardEnabled: elements.clipboardInput.checked,
+      swapCommandControl: elements.swapCommandControlInput.checked,
       clipboardShortcuts: {
         copy: elements.copyShortcutInput.value,
         paste: elements.pasteShortcutInput.value
