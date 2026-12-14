@@ -147,6 +147,23 @@
             <span><strong>Use Windows microphone</strong><small id="audioUseMicHint" role="status"></small></span>
             <span class="switch"><input id="audioUseMic" type="checkbox" role="switch" aria-describedby="audioUseMicHint" disabled><span></span></span>
           </label>
+          <div class="mic-setup" id="audioMicSetup">
+            <div class="mic-setup-actions">
+              <button class="button button-primary button-compact" id="audioMicDriver" type="button" hidden>Get BlackHole 2ch</button>
+              <button class="button button-secondary button-compact" id="audioMicMidi" type="button">Open Audio MIDI Setup</button>
+              <button class="button button-secondary button-compact" id="audioMicCheck" type="button">Check again</button>
+            </div>
+            <details class="mic-guide">
+              <summary>How to use the Windows microphone</summary>
+              <ol>
+                <li>On this Mac, install <strong>BlackHole 2ch</strong>. Open the downloaded .pkg and finish installation, or run <code>brew install --cask blackhole-2ch</code> in Terminal with Homebrew. Restart the Mac.</li>
+                <li>Open <strong>Audio MIDI Setup → Window → Show Audio Devices</strong>. Select BlackHole 2ch and set Format to <strong>48,000 Hz</strong>. Keep speakers or headphones as your Mac sound output. Click <strong>Check again</strong>.</li>
+                <li>In Windows, open <strong>Audio</strong> and start the receiver. On the Mac, enter the Windows IPv4 address and matching UDP port, then click <strong>Start stream</strong>. Click <strong>Allow</strong> in Windows if prompted.</li>
+                <li>Turn on <strong>Use Windows microphone</strong> here. In Windows, open <strong>Audio</strong>, verify the Mac address and turn on <strong>Share Windows microphone</strong> for this stream.</li>
+                <li>The Mac switches its default input when audio arrives. If your call app uses a specific microphone, choose <strong>BlackHole 2ch</strong> in that app. Stopping sharing can switch the Mac back to its local microphone.</li>
+              </ol>
+            </details>
+          </div>
           <p class="audio-error" id="audioSenderError" role="alert" hidden></p>
         </article>
 
@@ -196,6 +213,15 @@
             <span><strong>Share Windows microphone</strong><small id="audioShareMicHint" role="status"></small></span>
             <span class="switch"><input id="audioShareMic" type="checkbox" role="switch" aria-describedby="audioShareMicHint" disabled><span></span></span>
           </label>
+          <details class="mic-guide">
+            <summary>How to share the microphone with a Mac</summary>
+            <ol>
+              <li>Choose the default microphone in <strong>Settings → System → Sound → Input</strong>. In <strong>Privacy &amp; security → Microphone</strong>, allow desktop apps to access it.</li>
+              <li>Start this receiver. On the Mac, open <strong>Audio</strong>, install BlackHole 2ch and follow the setup guide. Click <strong>Start stream</strong> with this PC’s address and UDP port. Approve the Mac here if prompted.</li>
+              <li>On the Mac, turn on <strong>Use Windows microphone</strong>. Once the request arrives, verify the address here and turn on <strong>Share Windows microphone</strong>. Repeat for each new stream.</li>
+              <li>If the request never arrives, check that both devices run the latest Mac Mirror and that the receiver shows <strong>Receiving</strong>. Audio is unencrypted. Use a trusted network.</li>
+            </ol>
+          </details>
           <div class="audio-trusted">
             <div><strong>Trusted Macs</strong><span>Approved senders</span></div>
             <div class="audio-trusted-list" id="audioTrustedPeers"><span class="audio-empty">No trusted Macs yet</span></div>

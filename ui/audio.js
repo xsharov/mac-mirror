@@ -165,26 +165,40 @@
     store(storageKeys.receiverBuffer, elements.receiverBuffer.value);
   }
 
+  function macMicrophoneHint(snapshot, available, enabled) {
+    if (!snapshot.inspected && !enabled) return "Checking BlackHole 2ch…";
+    if (snapshot.microphoneIssue) return snapshot.microphoneIssue.message;
+    if (!available) return "BlackHole 2ch is ready. Click Start stream above to enable this switch.";
+    if (!snapshot.microphoneIsolated) return "Mac Mirror cannot isolate its own audio. Stop and restart the stream to enable this switch.";
+    if (!enabled) return "BlackHole 2ch is ready at 48,000 Hz. Turn this on, then approve sharing in Audio on Windows.";
+    return snapshot.microphoneLive
+      ? "Receiving from Windows. Choose BlackHole 2ch in apps with their own input setting."
+      : "Waiting for Windows. In Audio on the PC, allow this Mac and turn on Share Windows microphone.";
+  }
+
+  function windowsMicrophoneHint(snapshot) {
+    if (snapshot.microphoneEnabled) return `Sharing the default microphone with ${snapshot.activePeer}. Turn off to stop.`;
+    if (snapshot.microphoneSession) return `Send the default microphone to ${snapshot.activePeer} for this stream only. Audio is unencrypted.`;
+    if (snapshot.pendingPeer && !snapshot.activePeer) return "Check the Mac address above and click Allow if you trust it. Then request the microphone on the Mac.";
+    if (snapshot.status === "receiving") return "Mac audio is connected. On the Mac, open Audio and turn on Use Windows microphone. This switch unlocks when the request arrives.";
+    if (snapshot.status === "listening") return `Waiting for a Mac. In Audio on the Mac, use this PC’s IPv4 address and UDP port ${snapshot.port}, then click Start stream.`;
+    return "Click Start above to run the receiver. Then start a stream on the Mac.";
+  }
+
   function renderMicrophone(snapshot) {
     const mac = state.role === "sender";
     const input = byId(mac ? "audioUseMic" : "audioShareMic");
     const enabled = !!snapshot.microphoneEnabled;
     const available = !!snapshot.microphoneSession;
-    input.disabled = input.classList.contains("is-busy") || (!available && !enabled);
+    const blocked = mac && (!snapshot.inspected || snapshot.microphoneIssue || !snapshot.microphoneIsolated);
+    input.disabled = input.classList.contains("is-busy") || (!enabled && (!available || !!blocked));
     input.checked = enabled;
-    let hint;
-    if (mac) {
-      hint = available ? "Use BlackHole 2ch as the default Mac input for this stream."
-        : "Start a stream first. Requires BlackHole 2ch on this Mac.";
-      if (enabled) hint = snapshot.microphoneLive
-        ? "Receiving from Windows. Choose BlackHole 2ch in apps with their own input setting."
-        : "Waiting for audio. Turn on Share Windows microphone in Audio on Windows.";
-    } else {
-      hint = available ? `Send the default microphone to ${snapshot.activePeer} for this stream only. Audio is unencrypted.`
-        : "Start a stream and turn on Use Windows microphone on the Mac.";
-      if (enabled) hint = `Sharing the default microphone with ${snapshot.activePeer}. Turn off to stop.`;
-    }
     const label = byId(input.id + "Hint");
+    if (mac) {
+      byId("audioMicDriver").hidden = !snapshot.microphoneIssue?.install;
+      label.classList.toggle("needs-setup", !!snapshot.microphoneIssue);
+    }
+    const hint = mac ? macMicrophoneHint(snapshot, available, enabled) : windowsMicrophoneHint(snapshot);
     if (label.textContent !== hint) label.textContent = hint;
   }
 
@@ -282,7 +296,12 @@
   }
 
   async function fetchSnapshot() {
-    state.snapshot = await call(state.role === "sender" ? "get_sender_snapshot" : "get_receiver_snapshot");
+    if (state.role === "sender") {
+      const inspectMicrophone = !byId("audioView").hidden;
+      state.snapshot = { ...await call("get_sender_snapshot", { inspectMicrophone }), inspected: inspectMicrophone };
+    } else {
+      state.snapshot = await call("get_receiver_snapshot");
+    }
     state.pollError = "";
     render();
   }
@@ -325,6 +344,27 @@
   elements.senderPort.addEventListener("input", senderConfigurationChanged);
   elements.receiverPort.addEventListener("input", saveReceiverSettings);
   elements.receiverBuffer.addEventListener("input", saveReceiverSettings);
+
+  for (const [id, target] of [["audioMicDriver", "blackHole"], ["audioMicMidi", "audioMidi"]]) {
+    const button = byId(id);
+    button.addEventListener("click", () => perform(button, () => call("open_microphone_setup", { target })));
+  }
+
+  byId("audioMicCheck").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    setBusy(button, true);
+    try {
+      await fetchSnapshot();
+      state.actionError = "";
+      const issue = state.snapshot.microphoneIssue;
+      notify(issue?.message || "BlackHole 2ch is ready at 48,000 Hz.", !!issue);
+    } catch (error) {
+      state.actionError = errorMessage(error);
+    } finally {
+      setBusy(button, false);
+      render();
+    }
+  });
 
   for (const id of ["audioUseMic", "audioShareMic"]) {
     const input = byId(id);
@@ -410,6 +450,10 @@
       elements.receiverPanel.hidden = role !== "receiver";
       elements.roleBadge.textContent = role === "sender" ? "macOS · Sender" : "Windows · Receiver";
       if (role === "sender") {
+        const view = byId("audioView");
+        new MutationObserver(() => {
+          if (!view.hidden) poll();
+        }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
         await call("configure_sender", {
           host: elements.senderHost.value.trim(),
           port: String(elements.senderPort.value)

@@ -41,6 +41,16 @@
 .audio-view { max-width: 920px; margin: auto; }
 .audio-panel .switch:has(input:disabled) { opacity: 0.45; cursor: default; }
 .audio-panel .toggle-row:has(input:checked) strong { color: var(--accent); }
+.audio-panel .toggle-row:has(input:disabled) { cursor: default; }
+.audio-panel .toggle-row small { line-height: 1.45; }
+#audioUseMicHint.needs-setup { color: var(--warning); }
+.mic-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mic-guide { margin-top: 10px; font-size: 13px; }
+.mic-guide summary { cursor: pointer; font-weight: 600; padding-block: 4px; }
+.mic-guide ol { padding-left: 22px; line-height: 1.5; }
+.mic-guide li { margin-top: 7px; color: var(--muted); }
+.mic-guide strong { color: var(--text); }
+.mic-guide code { user-select: text; background: var(--inset); padding: 2px 5px; border-radius: 4px; }
 .audio-role-badge { border: 1px solid var(--line); padding: 7px 14px; font-size: 12px; }
 .audio-loading, .audio-panel {
   align-self: start;

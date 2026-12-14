@@ -5,15 +5,21 @@ mod format;
 mod native;
 mod setup;
 
-pub(super) fn validate_output(device: u32) -> Result<(), CaptureError> {
+pub(super) fn validate_output(device: u32) -> Result<(), String> {
     let description = setup::get_asbd(
         device,
         objc2_core_audio::kAudioDevicePropertyStreamFormat,
         objc2_core_audio::kAudioObjectPropertyScopeOutput,
-    )?;
-    match format::StreamFormat::validate(description)?.layout {
-        format::BufferLayout::Interleaved => Ok(()),
-        format::BufferLayout::Planar => Err(CaptureError::new("virtual_input_planar", -10_016)),
+    ).map_err(|error| format!("Cannot read the BlackHole 2ch output format ({error}). Restart the Mac and check again."))?;
+    if (description.mSampleRate - f64::from(SAMPLE_RATE)).abs() > 0.5 {
+        return Err(format!(
+            "BlackHole 2ch is at {:.0} Hz. In Audio MIDI Setup, select BlackHole 2ch and change Format to 48,000 Hz.",
+            description.mSampleRate
+        ));
+    }
+    match format::StreamFormat::validate(description).map(|format| format.layout) {
+        Ok(format::BufferLayout::Interleaved) => Ok(()),
+        _ => Err("Unsupported BlackHole format. In Audio MIDI Setup, select BlackHole 2ch and use 48,000 Hz, 2-channel, 32-bit float.".into()),
     }
 }
 

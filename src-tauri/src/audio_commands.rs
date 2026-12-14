@@ -1,5 +1,33 @@
 use audio_mirror_wire::MediaCommand;
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MicrophoneHelp {
+    BlackHole,
+    AudioMidi,
+}
+
+#[tauri::command]
+pub fn open_microphone_setup(target: MicrophoneHelp) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Open microphone setup on the Mac.".into());
+    }
+    let mut command = std::process::Command::new("/usr/bin/open");
+    match target {
+        MicrophoneHelp::BlackHole => command.arg("https://existential.audio/blackhole/"),
+        MicrophoneHelp::AudioMidi => command.args(["-b", "com.apple.audio.AudioMIDISetup"]),
+    };
+    if command
+        .status()
+        .map_err(|error| error.to_string())?
+        .success()
+    {
+        Ok(())
+    } else {
+        Err("Could not open microphone setup on this Mac.".into())
+    }
+}
+
 #[cfg(windows)]
 use crate::audio::ReceiverService as AudioService;
 #[cfg(target_os = "macos")]
@@ -79,8 +107,9 @@ pub fn stop_sender() -> Result<(), String> {
 #[tauri::command]
 pub fn get_sender_snapshot(
     service: tauri::State<'_, crate::audio::SenderService>,
+    inspect_microphone: Option<bool>,
 ) -> crate::audio::SenderSnapshot {
-    service.snapshot()
+    service.snapshot(inspect_microphone.unwrap_or(false))
 }
 
 #[cfg(not(target_os = "macos"))]

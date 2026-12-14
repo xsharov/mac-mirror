@@ -36,7 +36,10 @@ function fixture(role, phase) {
     microphoneSession: "mac-request",
     status: "receiving", activePeer: "192.0.2.77", port: 49151, bufferMilliseconds: 120, volumePercent: 70
   };
-  const sender = { status: "stopped" };
+  const sender = {
+    status: "stopped", microphoneIsolated: true,
+    microphoneIssue: { install: true, message: "BlackHole 2ch not detected." }
+  };
   const snapshot = {
     recoveryNotice: !phase && role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
@@ -125,7 +128,8 @@ function fixture(role, phase) {
       case "set_receiver_volume":
         receiver.volumePercent = args.volumePercent;
         return;
-      case "get_sender_snapshot": return { ...sender };
+      case "open_microphone_setup": return;
+      case "get_sender_snapshot": return { ...sender, microphoneIssue: args.inspectMicrophone ? sender.microphoneIssue : null };
       case "start_sender":
         Object.assign(sender, { status: "capturing", microphoneSession: "stream" });
         return;
@@ -201,10 +205,36 @@ function fixture(role, phase) {
       const id = receiving ? "audioShareMic" : "audioUseMic";
       const mic = find("#" + id);
       check(!mic.checked && !calls.some(c => c.name === "set_microphone"), "Microphone enabled without consent");
+      const guide = receiving ? "#audioReceiverPanel .mic-guide" : "#audioSenderPanel .mic-guide";
+      await click(guide + " summary");
+      check(find(guide).open && find(guide).textContent.includes("BlackHole 2ch"), "Missing microphone guide");
+      fits(guide);
+      await click(guide + " summary");
       if (!receiving) {
         check(mic.disabled, "Mac microphone available before stream");
+        const hint = () => find("#audioUseMicHint").textContent;
+        check(hint().includes("not detected"), "Missing driver not identified on the Audio tab");
+        await click("#audioMicDriver");
+        await click("#audioMicMidi");
+        const targets = calls.filter(c => c.name === "open_microphone_setup").map(c => c.args.target);
+        check(targets.join() === "blackHole,audioMidi", "Incorrect microphone setup actions");
         find("#audioSenderHost").value = "192.0.2.5";
         await click("#audioSenderStart");
+        check(mic.disabled && hint().includes("not detected"), "Missing driver did not block the microphone");
+        sender.microphoneIssue = { install: false, message: "Change Format to 48,000 Hz." };
+        await click("#audioMicCheck");
+        check(mic.disabled && hint().includes("48,000") && find("#audioMicDriver").hidden, "Missing format guidance");
+        sender.microphoneIssue = null;
+        await click("#audioMicCheck");
+        check(hint().includes("ready") && !calls.some(c => c.name === "set_microphone"), "Check changed microphone state");
+      } else {
+        receiver.microphoneSession = null;
+        find("#audioVolume").dispatchEvent(new Event("change"));
+        await settle();
+        check(mic.disabled && find("#audioShareMicHint").textContent.includes("Use Windows microphone"), "Missing request guidance");
+        receiver.microphoneSession = "mac-request";
+        find("#audioVolume").dispatchEvent(new Event("change"));
+        await settle();
       }
       check(!mic.disabled, "No microphone switch for active request");
       const toggle = 'label[for="' + id + '"]';
@@ -241,6 +271,7 @@ function fixture(role, phase) {
       await click("#audioReceiverPanel #audioReceiverStart");
       check(receiver.status === "listening" && receiver.port === 49152 && receiver.bufferMilliseconds === 150,
         "Receiver did not start with the selected port and buffer");
+      check(mic.disabled && find("#audioShareMicHint").textContent.includes("49152"), "Wrong listening port guidance");
     }
     async function checkUniversalControl() {
       const setting = find("#universalControlSetting");

@@ -372,6 +372,7 @@ pub fn run() {
             audio_commands::forget_audio_peer,
             audio_commands::set_receiver_volume,
             audio_commands::set_microphone,
+            audio_commands::open_microphone_setup,
             audio_commands::send_media_command
         ])
         .setup(|app| {

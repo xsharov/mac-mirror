@@ -59,6 +59,8 @@ struct RuntimeState {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SenderSnapshot {
+    microphone_issue: Option<super::virtual_input::SetupIssue>,
+    microphone_isolated: bool,
     microphone_session: Option<String>,
     microphone_enabled: bool,
     microphone_live: bool,
@@ -253,12 +255,19 @@ impl SenderService {
         result
     }
 
-    pub fn snapshot(&self) -> SenderSnapshot {
+    pub fn snapshot(&self, inspect_microphone: bool) -> SenderSnapshot {
+        let microphone_issue = if inspect_microphone {
+            super::virtual_input::check_device().err()
+        } else {
+            None
+        };
         let state = self
             .runtime
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         SenderSnapshot {
+            microphone_issue,
+            microphone_isolated: state.isolated,
             microphone_session: (state.status == SenderStatus::Capturing)
                 .then(|| state.stream.to_string()),
             microphone_enabled: state.microphone.is_some(),
@@ -461,6 +470,21 @@ const fn media_remote_command(command: PlaybackKey) -> i32 {
         PlaybackKey::Stop => 3,
         PlaybackKey::Next => 4,
         PlaybackKey::Previous => 5,
+    }
+}
+
+#[test]
+fn inspecting_the_local_microphone_setup_does_not_request_audio() {
+    let service = SenderService::new();
+    let idle = service.snapshot(false);
+    assert!(idle.microphone_issue.is_none());
+    let checked = service.snapshot(true);
+    assert_eq!(checked.status, SenderStatus::Stopped);
+    assert!(!checked.microphone_enabled);
+    assert!(checked.microphone_session.is_none());
+    if let Some(issue) = checked.microphone_issue {
+        assert!(issue.message.contains("BlackHole"));
+        println!("{}", issue.message);
     }
 }
 

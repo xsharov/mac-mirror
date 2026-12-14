@@ -76,23 +76,61 @@ fn check(status: i32, action: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn device() -> Result<u32, String> {
-    let uid = CFString::from_str("BlackHole2ch_UID");
+fn device_id(uid: &str) -> Option<u32> {
+    let uid = CFString::from_str(uid);
     let ptr: *const CFString = &*uid;
-    let id = object(
+    object(
         kAudioHardwarePropertyTranslateUIDToDevice,
         (&raw const ptr).cast(),
         size_of_val(&ptr) as u32,
     )
-    .ok_or("Install BlackHole 2ch on this Mac, then try again.")?;
-    if object(kAudioHardwarePropertyDefaultOutputDevice, null(), 0) == Some(id) {
-        return Err(
-            "Select another Mac sound output. Reserve BlackHole 2ch for the microphone.".into(),
-        );
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SetupIssue {
+    pub message: String,
+    install: bool,
+}
+
+fn unavailable(installed: bool, other_edition: bool) -> SetupIssue {
+    let message = if installed {
+        "BlackHole 2ch is installed but macOS cannot see it. Restart this Mac, then check again."
+    } else if other_edition {
+        "A different BlackHole edition was found. Install BlackHole 2ch on this Mac and restart."
+    } else {
+        "BlackHole 2ch not detected. Install the 2ch driver on this Mac, finish the installer and restart."
+    };
+    SetupIssue {
+        message: message.into(),
+        install: !installed,
     }
-    super::capture::validate_output(id)
-        .map_err(|_| "Set BlackHole 2ch to 48,000 Hz in Audio MIDI Setup.")?;
+}
+
+pub(super) fn check_device() -> Result<u32, SetupIssue> {
+    let id = device_id("BlackHole2ch_UID").ok_or_else(|| {
+        let installed =
+            std::path::Path::new("/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver").is_dir();
+        let other_edition = ["BlackHole16ch_UID", "BlackHole64ch_UID"]
+            .iter()
+            .any(|uid| device_id(uid).is_some());
+        unavailable(installed, other_edition)
+    })?;
+    if object(kAudioHardwarePropertyDefaultOutputDevice, null(), 0) == Some(id) {
+        return Err(SetupIssue {
+            message: "In System Settings → Sound → Output, choose speakers or headphones. Reserve BlackHole 2ch for the microphone.".into(),
+            install: false,
+        });
+    }
+    super::capture::validate_output(id).map_err(|message| SetupIssue {
+        message,
+        install: false,
+    })?;
     Ok(id)
+}
+
+pub(super) fn device() -> Result<u32, String> {
+    check_device().map_err(|issue| issue.message)
 }
 
 struct Playback {
@@ -276,6 +314,15 @@ impl Drop for VirtualInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_distinguishes_a_pending_restart_from_a_missing_driver() {
+        assert!(unavailable(false, false).install);
+        assert!(unavailable(false, true).message.contains("different"));
+        let restart = unavailable(true, false);
+        assert!(!restart.install);
+        assert!(restart.message.contains("Restart"));
+    }
 
     #[test]
     fn mono_is_buffered_then_delivered_to_both_channels_with_silent_underrun() {
