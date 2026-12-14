@@ -11,6 +11,8 @@ mod file_transfer;
 mod input_source;
 mod model;
 mod monitor;
+#[cfg(target_os = "macos")]
+mod pasteboard;
 mod permissions;
 mod protocol;
 mod startup;

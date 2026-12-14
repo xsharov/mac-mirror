@@ -6,5 +6,5 @@ resolver = "2"
 codegen-units = 1
 lto = "thin"
 strip = true
-panic = "abort"
+panic = "unwind"
 

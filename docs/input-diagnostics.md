@@ -34,6 +34,8 @@ Each session records version, platform, process ID and wall-clock start time. Ev
 
 After a session ends, the first retry waits 350 ms. Further retries normally wait two seconds. Touching the edge shortens a pending wait to a minimum of 350 ms without cancelling an active connection attempt. The first handshake response has three seconds. An explicit approval prompt keeps the original five-minute deadline. Input stays local during reconnection and requires a fresh crossing after the link recovers.
 
+On macOS, `clipboard.exception` means the application caught an Objective-C exception while accessing the pasteboard. The clipboard cache is cleared and polling continues. No exception description or clipboard content is recorded. Keep the release panic strategy at `unwind` so the Objective-C exception can reach the handler. The native regression tests use a private pasteboard.
+
 The `input.priority` events report the Windows process class, relative thread priority and success of the HighQoS request for each input worker. On Mac they show the QoS of the engine and emulation threads. Compare `motionExcessDelay` with `udpKernelWait`, `networkQueue` and `motionDeadlineLate` to locate a stall. Each value is an independent maximum within the interval, so two maxima can describe different packets. The Windows runtime probe can also reflect OS timer granularity.
 
 ## Returning control after a display change

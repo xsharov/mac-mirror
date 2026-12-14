@@ -41,14 +41,12 @@ impl Engine {
                 {
                     let current = self
                         .file_bridge
-                        .as_ref()
-                        .and_then(|bridge| bridge.current_clipboard_observation().ok());
-                    if current.is_none_or(|observation| {
-                        observation.generation != generation
-                            || observation.kind != ClipboardContentKind::Files
-                    }) || !self
-                        .clipboard_arbiter
-                        .observe(generation, ClipboardContentKind::Files)
+                        .as_mut()
+                        .is_some_and(|bridge| bridge.paths_are_current(generation));
+                    if !current
+                        || !self
+                            .clipboard_arbiter
+                            .observe(generation, ClipboardContentKind::Files)
                     {
                         continue;
                     }

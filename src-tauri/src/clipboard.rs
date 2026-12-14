@@ -23,12 +23,6 @@ pub struct ClipboardEvent {
     pub observation: Option<ClipboardObservation>,
 }
 
-impl ClipboardEvent {
-    pub fn is_current(&self) -> bool {
-        observe_clipboard().is_ok_and(|current| current == self.observation)
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum ClipboardError {
     #[error("failed to start clipboard worker: {0}")]
@@ -42,6 +36,7 @@ pub enum ClipboardError {
 pub struct ClipboardService {
     command_tx: Sender<ClipboardCommand>,
     event_rx: Receiver<ClipboardEvent>,
+    pending: Option<ClipboardEvent>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -58,6 +53,7 @@ impl ClipboardService {
             Ok(Ok(())) => Ok(Self {
                 command_tx,
                 event_rx,
+                pending: None,
                 worker: Some(worker),
             }),
             Ok(Err(error)) => {
@@ -79,12 +75,18 @@ impl ClipboardService {
         self.send(ClipboardCommand::Apply(payload))
     }
 
-    pub fn try_recv(&self) -> Result<Option<ClipboardEvent>, ClipboardError> {
-        match self.event_rx.try_recv() {
-            Ok(payload) => Ok(Some(payload)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(ClipboardError::WorkerStopped),
+    pub fn try_recv_latest(&mut self) -> Result<Option<ClipboardEvent>, ClipboardError> {
+        loop {
+            match self.event_rx.try_recv() {
+                Ok(payload) => self.pending = Some(payload),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Err(ClipboardError::WorkerStopped),
+            }
         }
+        Ok(take_current(
+            &mut self.pending,
+            crate::file_bridge::clipboard_matches,
+        ))
     }
 
     fn send(&self, command: ClipboardCommand) -> Result<(), ClipboardError> {
@@ -92,6 +94,29 @@ impl ClipboardService {
             .send(command)
             .map_err(|_| ClipboardError::WorkerStopped)
     }
+}
+
+fn take_current(
+    pending: &mut Option<ClipboardEvent>,
+    check: impl FnOnce(ClipboardObservation) -> Option<bool>,
+) -> Option<ClipboardEvent> {
+    let event = pending.as_ref()?;
+    if let Some(observation) = event.observation
+        && !check(observation)?
+    {
+        *pending = None;
+        return None;
+    }
+    pending.take()
+}
+
+fn with_clipboard<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::pasteboard::access(|_| operation())
+    }
+    #[cfg(not(target_os = "macos"))]
+    operation()
 }
 
 impl Drop for ClipboardService {
@@ -125,10 +150,10 @@ fn run_worker(
     event_tx: Sender<ClipboardEvent>,
     ready_tx: Sender<Result<(), String>>,
 ) {
-    let mut clipboard = match Clipboard::new() {
+    let mut clipboard = match with_clipboard(|| Clipboard::new().map_err(|e| e.to_string())) {
         Ok(clipboard) => clipboard,
         Err(error) => {
-            let _ = ready_tx.send(Err(error.to_string()));
+            let _ = ready_tx.send(Err(error));
             return;
         }
     };
@@ -193,11 +218,14 @@ fn handle_command(
         }
         ClipboardCommand::Apply(payload) => {
             if state.enabled {
-                match apply_payload(clipboard, &payload) {
-                    Ok(()) => {
-                        let applied = read_payload(clipboard).unwrap_or(payload);
-                        state.record_applied(&applied);
-                    }
+                let mut written = false;
+                match with_clipboard(|| {
+                    apply_payload(clipboard, &payload)?;
+                    written = true;
+                    Ok(read_payload(clipboard))
+                }) {
+                    Ok(applied) => state.record_applied(applied.as_ref().unwrap_or(&payload)),
+                    Err(_) if written => state.record_applied(&payload),
                     Err(error) => log::warn!("failed to apply remote clipboard: {error}"),
                 }
             }
@@ -212,7 +240,11 @@ fn poll_clipboard(
     event_tx: &Sender<ClipboardEvent>,
     state: &mut WorkerState,
 ) {
-    if let Some(event) = read_update(state, observe_clipboard, || read_payload(clipboard)) {
+    if let Some(event) = read_update(state, observe_clipboard, || {
+        with_clipboard(|| Ok(read_payload(clipboard)))
+            .ok()
+            .flatten()
+    }) {
         let _ = event_tx.send(event);
     }
 }
@@ -366,6 +398,19 @@ mod tests {
             || Ok(Some(observation)),
             || Some(ClipboardPayload::Text(text.to_owned())),
         )
+    }
+
+    #[test]
+    fn busy_pasteboard_defers_validation_and_drops_stale_data() {
+        let current = observation(9, ClipboardContentKind::Regular);
+        let mut pending = read_text(&mut state(), current, "example");
+        assert!(take_current(&mut pending, |_| None).is_none());
+        assert!(pending.is_some());
+        assert!(take_current(&mut pending, |value| Some(value == current)).is_some());
+        assert!(pending.is_none());
+        pending = read_text(&mut state(), current, "stale");
+        assert!(take_current(&mut pending, |_| Some(false)).is_none());
+        assert!(pending.is_none());
     }
 
     #[test]

@@ -408,29 +408,18 @@ impl Engine {
         if !self.settings.clipboard_enabled {
             return;
         }
-        let payload = if let Some(clipboard) = &self.clipboard {
-            let mut latest = None;
-            loop {
-                match clipboard.try_recv() {
-                    Ok(Some(payload)) => latest = Some(payload),
-                    Ok(None) => break,
-                    Err(error) => {
-                        self.clipboard_error = Some(error.to_string());
-                        self.clipboard.take();
-                        break;
-                    }
-                }
+        let Some(clipboard) = &mut self.clipboard else {
+            return;
+        };
+        let event = match clipboard.try_recv_latest() {
+            Ok(Some(event)) => event,
+            Ok(None) => return,
+            Err(error) => {
+                self.clipboard_error = Some(error.to_string());
+                self.clipboard.take();
+                return;
             }
-            latest
-        } else {
-            None
         };
-        let Some(event) = payload else {
-            return;
-        };
-        if !event.is_current() {
-            return;
-        }
         if let Some(observation) = event.observation
             && !self
                 .clipboard_arbiter

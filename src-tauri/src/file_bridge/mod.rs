@@ -45,6 +45,23 @@ pub struct ClipboardObservation {
     pub kind: ClipboardContentKind,
 }
 
+pub fn clipboard_matches(expected: ClipboardObservation) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::pasteboard::try_access(|_| {
+            let count = objc2_app_kit::NSPasteboard::generalPasteboard().changeCount();
+            Ok(ClipboardGeneration::try_from(count).ok() == Some(expected.generation))
+        })?
+        .ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        current_clipboard_observation()
+            .ok()
+            .map(|current| current == expected)
+    }
+}
+
 pub fn current_clipboard_observation() -> Result<ClipboardObservation, String> {
     #[cfg(target_os = "macos")]
     let (generation, contains_files) = macos::MacFileBridge::clipboard_observation()?;
@@ -220,6 +237,18 @@ impl FileBridge {
 
     pub fn current_clipboard_observation(&self) -> Result<ClipboardObservation, String> {
         current_clipboard_observation()
+    }
+
+    pub fn paths_are_current(&mut self, generation: ClipboardGeneration) -> bool {
+        let valid = clipboard_matches(ClipboardObservation {
+            generation,
+            kind: ClipboardContentKind::Files,
+        });
+        #[cfg(target_os = "macos")]
+        if valid.is_none() && self.last_clipboard_change == Some(generation) {
+            self.last_clipboard_change = None;
+        }
+        valid == Some(true)
     }
 
     pub fn set_clipboard_paths(&mut self, paths: &[PathBuf]) -> Result<(), String> {
