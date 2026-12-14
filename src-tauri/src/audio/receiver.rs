@@ -1,5 +1,6 @@
 use super::allowlist::PeerAllowlist;
 use super::output::{AudioOutput, OutputVolume};
+use audio_mirror_wire::microphone::{self, Request};
 use audio_mirror_wire::{MediaCommand, decode_packet, encode_media_command};
 use serde::Serialize;
 use std::fs;
@@ -30,6 +31,7 @@ struct ReceiverWorker {
     thread: Option<JoinHandle<()>>,
     audio: AudioOutput,
     control_socket: UdpSocket,
+    microphone: Option<JoinHandle<()>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -46,6 +48,9 @@ struct RuntimeState {
     port: Option<u16>,
     buffer_milliseconds: Option<u16>,
     active: Option<(SocketAddrV4, Instant)>,
+    stream: u32,
+    request: Option<MicRequest>,
+    microphone_error: Option<String>,
     received_packets: u64,
     invalid_packets: u64,
     ignored_packets: u64,
@@ -73,6 +78,9 @@ pub struct ReceiverSnapshot {
     stream_resets: u64,
     volume_percent: u32,
     media_controls_available: bool,
+    microphone_session: Option<String>,
+    microphone_enabled: bool,
+    microphone_error: Option<String>,
     last_error: Option<String>,
 }
 
@@ -127,6 +135,9 @@ impl ReceiverService {
                 port: Some(port),
                 buffer_milliseconds: Some(buffer_milliseconds),
                 active: None,
+                stream: 0,
+                request: None,
+                microphone_error: None,
                 received_packets: 0,
                 invalid_packets: 0,
                 ignored_packets: 0,
@@ -151,6 +162,7 @@ impl ReceiverService {
             thread: Some(thread),
             audio,
             control_socket,
+            microphone: None,
         };
         if let Err(error) = save_settings(
             &self.settings_path,
@@ -198,6 +210,82 @@ impl ReceiverService {
             volume_percent,
         )?;
         self.volume.set_percent(volume_percent);
+        Ok(())
+    }
+
+    pub fn set_microphone(&self, enabled: bool, session: Option<String>) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let worker = inner
+            .worker
+            .as_mut()
+            .ok_or("Start the audio receiver first.")?;
+        if !enabled {
+            if let Some(request) = self
+                .runtime
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .request
+                .as_mut()
+            {
+                request.shared = false;
+            }
+            if let Some(thread) = worker.microphone.take() {
+                let _ = thread.join();
+            }
+            return Ok(());
+        }
+        if !worker.running() {
+            return Err("The receiver has stopped.".into());
+        }
+        let socket = worker
+            .control_socket
+            .try_clone()
+            .map_err(|e| e.to_string())?;
+        let runtime = self.runtime.clone();
+        let stop = worker.stop.clone();
+        let audio = worker.audio.clone();
+        let mut state = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let endpoint = state.current_endpoint(now).ok_or("No active stream.")?;
+        let request = state
+            .request
+            .as_mut()
+            .filter(|r| Some(&r.id) == session.as_ref())
+            .ok_or("The microphone request expired. Check the current Mac.")?;
+        if request.shared {
+            return Ok(());
+        }
+        let id = request.id.clone();
+        let handle = thread::Builder::new()
+            .name("windows-microphone".into())
+            .spawn(move || {
+                let result = super::microphone::capture(|block| {
+                    let mut state = runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    if stop.load(Ordering::Acquire)
+                        || !audio.snapshot().running
+                        || state.current_endpoint(Instant::now()) != Some(endpoint)
+                    {
+                        return Ok(false);
+                    }
+                    let Some(request) = state.request.as_mut().filter(|r| r.id == id && r.shared)
+                    else {
+                        return Ok(false);
+                    };
+                    if let Some(block) = block {
+                        request.send(&socket, endpoint, block)?;
+                    }
+                    Ok(true)
+                });
+                let mut state = runtime.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(r) = state.request.as_mut().filter(|r| r.id == id) {
+                    r.shared = false;
+                    state.microphone_error = result.err();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        request.shared = true;
+        state.microphone_error = None;
+        worker.microphone = Some(handle);
         Ok(())
     }
 
@@ -327,6 +415,13 @@ impl ReceiverService {
             stream_resets: audio.stream_resets,
             volume_percent: self.volume.percent(),
             media_controls_available: endpoint.is_some(),
+            microphone_session: runtime
+                .request
+                .as_ref()
+                .filter(|_| endpoint.is_some())
+                .map(|r| r.id.clone()),
+            microphone_enabled: runtime.request.as_ref().is_some_and(|r| r.shared),
+            microphone_error: runtime.microphone_error.clone(),
             last_error: runtime.last_error.clone().or_else(|| {
                 audio_stopped.then(|| "Windows audio output stopped unexpectedly".to_owned())
             }),
@@ -350,6 +445,9 @@ impl ReceiverWorker {
 
     fn shutdown(mut self) -> Result<(), String> {
         self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.microphone.take() {
+            let _ = thread.join();
+        }
         let failed = self
             .thread
             .take()
@@ -368,8 +466,59 @@ impl Drop for ReceiverService {
     }
 }
 
+struct MicRequest {
+    id: String,
+    token: u32,
+    last_seen: Instant,
+    shared: bool,
+    sequence: u16,
+}
+
+impl MicRequest {
+    fn send(
+        &mut self,
+        socket: &UdpSocket,
+        endpoint: SocketAddrV4,
+        block: &microphone::Samples,
+    ) -> Result<(), String> {
+        let packet = microphone::encode(self.token, self.sequence, block);
+        socket
+            .send_to(&packet, endpoint)
+            .map_err(|e| format!("Microphone send failed: {e}"))?;
+        self.sequence = self.sequence.wrapping_add(1);
+        Ok(())
+    }
+}
+
 impl RuntimeState {
+    fn update_request(&mut self, source: SocketAddrV4, request: Request, now: Instant) {
+        if self.current_endpoint(now) != Some(source) || self.stream != request.stream {
+            return;
+        }
+        if let Some(current) = &mut self.request
+            && current.token == request.token
+        {
+            if request.enabled {
+                current.last_seen = now;
+            } else {
+                self.request = None;
+                self.microphone_error = None;
+            }
+        } else if request.enabled {
+            self.microphone_error = None;
+            self.request = Some(MicRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                token: request.token,
+                last_seen: now,
+                shared: false,
+                sequence: 0,
+            });
+        }
+    }
+
     fn clear_sender(&mut self) {
+        self.request = None;
+        self.microphone_error = None;
         self.active = None;
         if self.status == ReceiverStatus::Receiving {
             self.status = ReceiverStatus::Listening;
@@ -377,6 +526,14 @@ impl RuntimeState {
     }
 
     fn current_endpoint(&mut self, now: Instant) -> Option<SocketAddrV4> {
+        if self
+            .request
+            .as_ref()
+            .is_some_and(|r| now.saturating_duration_since(r.last_seen) >= Duration::from_secs(1))
+        {
+            self.request = None;
+            self.microphone_error = None;
+        }
         let (endpoint, last_seen) = self.active?;
         if self.status != ReceiverStatus::Receiving
             || now.saturating_duration_since(last_seen) >= Duration::from_secs(1)
@@ -393,6 +550,9 @@ impl RuntimeState {
             port: None,
             buffer_milliseconds: None,
             active: None,
+            stream: 0,
+            request: None,
+            microphone_error: None,
             received_packets: 0,
             invalid_packets: 0,
             ignored_packets: 0,
@@ -412,6 +572,14 @@ fn receive_loop(
     while !stop.load(Ordering::Acquire) {
         match socket.recv_from(&mut buffer) {
             Ok((length, source)) => {
+                if let SocketAddr::V4(endpoint) = source
+                    && let Some(request) = Request::decode(&buffer[..length])
+                {
+                    with_runtime(&runtime, |state| {
+                        state.update_request(endpoint, request, Instant::now())
+                    });
+                    continue;
+                }
                 let Ok(packet) = decode_packet(&buffer[..length]) else {
                     with_runtime(&runtime, |state| {
                         state.invalid_packets = state.invalid_packets.saturating_add(1)
@@ -432,6 +600,10 @@ fn receive_loop(
                     continue;
                 }
                 let _ = audio.push(packet.header.ssrc, packet.header.sequence, packet.frames);
+                if state.stream != packet.header.ssrc {
+                    state.clear_sender();
+                    state.stream = packet.header.ssrc;
+                }
                 state.status = ReceiverStatus::Receiving;
                 state.active = Some((endpoint, now));
                 state.received_packets = state.received_packets.saturating_add(1);
@@ -511,6 +683,102 @@ fn save_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggling_the_same_request_preserves_the_voice_sequence() {
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let SocketAddr::V4(endpoint) = receiver.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let now = Instant::now();
+        let mut state = RuntimeState::stopped();
+        state.status = ReceiverStatus::Receiving;
+        state.active = Some((endpoint, now));
+        state.stream = 11;
+        let request = Request {
+            stream: 11,
+            token: 17,
+            enabled: true,
+        };
+        for expected in [0, 1] {
+            state.update_request(endpoint, request, now);
+            let mic = state.request.as_mut().unwrap();
+            mic.shared = true;
+            let samples = [i16::MIN; microphone::SAMPLES];
+            mic.send(&sender, endpoint, &samples).unwrap();
+            mic.shared = false;
+            let mut packet = [0; microphone::PACKET_SIZE];
+            let size = receiver.recv(&mut packet).unwrap();
+            assert_eq!(
+                microphone::decode(&packet[..size], request.token),
+                Some((expected, samples))
+            );
+        }
+    }
+
+    #[test]
+    fn microphone_consent_is_scoped_to_one_live_request() {
+        let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 49151);
+        let other = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 49152);
+        let now = Instant::now();
+        let mut state = RuntimeState::stopped();
+        let request = Request {
+            stream: 7,
+            token: 9,
+            enabled: true,
+        };
+        state.update_request(endpoint, request, now);
+        assert!(state.request.is_none());
+        state.status = ReceiverStatus::Receiving;
+        state.active = Some((endpoint, now));
+        state.stream = request.stream;
+        state.update_request(other, request, now);
+        state.update_request(
+            endpoint,
+            Request {
+                stream: 8,
+                ..request
+            },
+            now,
+        );
+        assert!(state.request.is_none());
+        state.update_request(endpoint, request, now);
+        assert!(!state.request.as_ref().unwrap().shared);
+        state.request.as_mut().unwrap().shared = true;
+        state.update_request(endpoint, request, now);
+        assert!(state.request.as_ref().unwrap().shared);
+        state.update_request(
+            endpoint,
+            Request {
+                token: 12,
+                ..request
+            },
+            now,
+        );
+        assert!(!state.request.as_ref().unwrap().shared);
+        state.update_request(endpoint, request, now);
+        state.update_request(
+            endpoint,
+            Request {
+                enabled: false,
+                ..request
+            },
+            now,
+        );
+        assert!(state.request.is_none());
+        state.update_request(endpoint, request, now);
+        let later = now + Duration::from_secs(1);
+        state.active = Some((endpoint, later));
+        assert_eq!(state.current_endpoint(later), Some(endpoint));
+        assert!(state.request.is_none());
+        state.update_request(endpoint, request, later);
+        state.clear_sender();
+        assert!(state.request.is_none());
+    }
 
     #[test]
     fn silence_expires_both_the_sender_and_media_controls() {

@@ -5,6 +5,18 @@ mod format;
 mod native;
 mod setup;
 
+pub(super) fn validate_output(device: u32) -> Result<(), CaptureError> {
+    let description = setup::get_asbd(
+        device,
+        objc2_core_audio::kAudioDevicePropertyStreamFormat,
+        objc2_core_audio::kAudioObjectPropertyScopeOutput,
+    )?;
+    match format::StreamFormat::validate(description)?.layout {
+        format::BufferLayout::Interleaved => Ok(()),
+        format::BufferLayout::Planar => Err(CaptureError::new("virtual_input_planar", -10_016)),
+    }
+}
+
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +67,7 @@ impl fmt::Display for CaptureError {
 impl std::error::Error for CaptureError {}
 
 pub struct CaptureStream {
+    pub(super) isolated: bool,
     receiver: Receiver<AudioBlock>,
     stop_requested: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<(), CaptureError>>>,
@@ -77,7 +90,8 @@ impl CaptureStream {
             })?;
 
         match ready_receiver.recv() {
-            Ok(Ok(())) => Ok(Self {
+            Ok(Ok(isolated)) => Ok(Self {
+                isolated,
                 receiver,
                 stop_requested,
                 worker: Some(worker),
@@ -130,7 +144,7 @@ impl Drop for CaptureStream {
 
 fn capture_worker(
     sender: SyncSender<AudioBlock>,
-    ready: SyncSender<Result<(), CaptureError>>,
+    ready: SyncSender<Result<bool, CaptureError>>,
     stop_requested: Arc<AtomicBool>,
 ) -> Result<(), CaptureError> {
     let mut capture = match NativeCapture::start() {
@@ -140,7 +154,7 @@ fn capture_worker(
             return Err(error);
         }
     };
-    if ready.send(Ok(())).is_err() {
+    if ready.send(Ok(capture.isolated)).is_err() {
         return capture.stop();
     }
 

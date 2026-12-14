@@ -121,7 +121,7 @@
 
       <section class="workspace-view audio-view" id="audioView" role="tabpanel" aria-labelledby="audioTab" data-view-panel="audio" hidden>
         <div class="view-heading audio-section-heading">
-          <div><h1 id="audioTitle">Audio</h1><p>Stream Mac system sound and control playback from Windows.</p></div>
+          <div><h1 id="audioTitle">Audio</h1><p>Stream Mac sound to Windows and optionally share the Windows microphone.</p></div>
           <span class="audio-role-badge" id="audioRoleBadge">Detecting device</span>
         </div>
         <div class="audio-loading" id="audioLoading" role="status">Loading audio controls…</div>
@@ -143,6 +143,10 @@
             <div class="audio-readout"><span>Destination</span><strong id="audioSenderDestination">Not connected</strong></div>
             <div class="audio-readout"><span>Packets sent</span><strong id="audioSenderPackets">0</strong></div>
           </div>
+          <label class="toggle-row" for="audioUseMic">
+            <span><strong>Use Windows microphone</strong><small id="audioUseMicHint" role="status"></small></span>
+            <span class="switch"><input id="audioUseMic" type="checkbox" role="switch" aria-describedby="audioUseMicHint" disabled><span></span></span>
+          </label>
           <p class="audio-error" id="audioSenderError" role="alert" hidden></p>
         </article>
 
@@ -188,6 +192,10 @@
               </div>
             </div>
           </div>
+          <label class="toggle-row" for="audioShareMic">
+            <span><strong>Share Windows microphone</strong><small id="audioShareMicHint" role="status"></small></span>
+            <span class="switch"><input id="audioShareMic" type="checkbox" role="switch" aria-describedby="audioShareMicHint" disabled><span></span></span>
+          </label>
           <div class="audio-trusted">
             <div><strong>Trusted Macs</strong><span>Approved senders</span></div>
             <div class="audio-trusted-list" id="audioTrustedPeers"><span class="audio-empty">No trusted Macs yet</span></div>

@@ -33,8 +33,10 @@ function fixture(role, phase) {
   let failControlRead = false;
   let wifiMode = "match";
   const receiver = {
+    microphoneSession: "mac-request",
     status: "receiving", activePeer: "192.0.2.77", port: 49151, bufferMilliseconds: 120, volumePercent: 70
   };
+  const sender = { status: "stopped" };
   const snapshot = {
     recoveryNotice: !phase && role === "sender" && innerWidth === 840 ? "Check config.json and restart" : null,
     settings: { deviceName: "Studio", listenPort: 4242, clipboardEnabled: true },
@@ -105,6 +107,8 @@ function fixture(role, phase) {
       case "get_audio_role": return role;
       case "get_receiver_snapshot": return { ...receiver };
       case "stop_receiver":
+        receiver.microphoneSession = null;
+        receiver.microphoneEnabled = false;
         receiver.status = "stopped";
         receiver.activePeer = null;
         return;
@@ -114,7 +118,19 @@ function fixture(role, phase) {
       case "set_receiver_volume":
         receiver.volumePercent = args.volumePercent;
         return;
-      case "get_sender_snapshot": return { status: "stopped" };
+      case "get_sender_snapshot": return { ...sender };
+      case "start_sender":
+        Object.assign(sender, { status: "capturing", microphoneSession: "stream" });
+        return;
+      case "stop_sender":
+        Object.assign(sender, { status: "stopped", microphoneSession: null, microphoneEnabled: false });
+        return;
+      case "set_microphone": {
+        const audio = role === "receiver" ? receiver : sender;
+        if (!args.session || audio.microphoneSession !== args.session) throw new Error("Wrong stream");
+        audio.microphoneEnabled = args.enabled;
+        return;
+      }
       case "add_peer":
         snapshot.pendingApprovals = [];
         return;
@@ -175,8 +191,23 @@ function fixture(role, phase) {
       const receiving = role === "receiver";
       check(find("#audioSenderPanel").hidden === receiving, "Wrong sender visibility");
       check(find("#audioReceiverPanel").hidden === !receiving, "Wrong receiver visibility");
+      const id = receiving ? "audioShareMic" : "audioUseMic";
+      const mic = find("#" + id);
+      check(!mic.checked && !calls.some(c => c.name === "set_microphone"), "Microphone enabled without consent");
       if (!receiving) {
-        reachable("#audioSenderStart");
+        check(mic.disabled, "Mac microphone available before stream");
+        find("#audioSenderHost").value = "192.0.2.5";
+        await click("#audioSenderStart");
+      }
+      check(!mic.disabled, "No microphone switch for active request");
+      const toggle = 'label[for="' + id + '"]';
+      await click(toggle);
+      check(mic.checked && (receiving ? receiver : sender).microphoneEnabled, "Microphone not enabled");
+      await click(toggle);
+      check(!mic.checked && !(receiving ? receiver : sender).microphoneEnabled, "Microphone not disabled");
+      if (!receiving) {
+        await click("#audioSenderStop");
+        check(mic.disabled, "Microphone still available after stream stopped");
         return;
       }
       fits("#audioReceiverPanel");
@@ -194,6 +225,7 @@ function fixture(role, phase) {
       check(receiver.volumePercent === 43, "Receiver volume not applied");
       await click("#audioReceiverPanel #audioReceiverStop");
       check(receiver.status === "stopped", "Receiver did not stop");
+      check(mic.disabled, "Microphone available without request");
       const port = find("#audioReceiverPort");
       const buffer = find("#audioReceiverBuffer");
       check(!port.disabled && !buffer.disabled, "Receiver settings still locked after stop");

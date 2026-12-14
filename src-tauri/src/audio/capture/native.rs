@@ -24,6 +24,7 @@ const CALLBACK_QUEUE_FRAMES: usize = 48_000;
 const CALLBACK_QUIESCE_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(super) struct NativeCapture {
+    pub(super) isolated: bool,
     tap: Option<AudioObjectID>,
     aggregate: Option<AudioObjectID>,
     io_proc: AudioDeviceIOProcID,
@@ -39,7 +40,9 @@ impl NativeCapture {
 
     fn start_in_pool() -> Result<Self, CaptureError> {
         let (producer, consumer) = RingBuffer::<StereoFrame>::new(CALLBACK_QUEUE_FRAMES);
+        let process = super::super::virtual_input::process();
         let mut capture = Self {
+            isolated: process.is_some(),
             tap: None,
             aggregate: None,
             io_proc: None,
@@ -48,7 +51,10 @@ impl NativeCapture {
             started: false,
         };
 
-        let excluded = NSArray::<NSNumber>::new();
+        let excluded = match process {
+            Some(id) => NSArray::from_retained_slice(&[NSNumber::new_u32(id)]),
+            None => NSArray::<NSNumber>::new(),
+        };
         let description = unsafe {
             CATapDescription::initStereoGlobalTapButExcludeProcesses(
                 CATapDescription::alloc(),
@@ -71,7 +77,11 @@ impl NativeCapture {
         capture.tap = (tap != kAudioObjectUnknown).then_some(tap);
         create_tap_result?;
 
-        let asbd = get_asbd(tap, kAudioTapPropertyFormat)?;
+        let asbd = get_asbd(
+            tap,
+            kAudioTapPropertyFormat,
+            objc2_core_audio::kAudioObjectPropertyScopeGlobal,
+        )?;
         let format = StreamFormat::validate(asbd)?;
         let tap_uid = get_tap_uid(tap)?;
         let mut aggregate = kAudioObjectUnknown;

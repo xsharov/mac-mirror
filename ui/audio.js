@@ -165,6 +165,29 @@
     store(storageKeys.receiverBuffer, elements.receiverBuffer.value);
   }
 
+  function renderMicrophone(snapshot) {
+    const mac = state.role === "sender";
+    const input = byId(mac ? "audioUseMic" : "audioShareMic");
+    const enabled = !!snapshot.microphoneEnabled;
+    const available = !!snapshot.microphoneSession;
+    input.disabled = input.classList.contains("is-busy") || (!available && !enabled);
+    input.checked = enabled;
+    let hint;
+    if (mac) {
+      hint = available ? "Use BlackHole 2ch as the default Mac input for this stream."
+        : "Start a stream first. Requires BlackHole 2ch on this Mac.";
+      if (enabled) hint = snapshot.microphoneLive
+        ? "Receiving from Windows. Choose BlackHole 2ch in apps with their own input setting."
+        : "Waiting for audio. Turn on Share Windows microphone in Audio on Windows.";
+    } else {
+      hint = available ? `Send the default microphone to ${snapshot.activePeer} for this stream only. Audio is unencrypted.`
+        : "Start a stream and turn on Use Windows microphone on the Mac.";
+      if (enabled) hint = `Sharing the default microphone with ${snapshot.activePeer}. Turn off to stop.`;
+    }
+    const label = byId(input.id + "Hint");
+    if (label.textContent !== hint) label.textContent = hint;
+  }
+
   function renderSender() {
     const snapshot = state.snapshot || {};
     const status = String(snapshot.status || "stopped").toLowerCase();
@@ -176,7 +199,7 @@
     elements.senderPort.disabled = running;
     elements.senderStart.disabled = running;
     elements.senderStop.disabled = !running;
-    showError(elements.senderError, snapshot.lastError || state.actionError || state.pollError);
+    showError(elements.senderError, state.actionError || snapshot.microphoneError || snapshot.lastError || state.pollError);
   }
 
   function renderTrustedPeers(peers) {
@@ -249,10 +272,11 @@
     elements.statDuplicates.textContent = count(snapshot.duplicatePackets);
     elements.statDropped.textContent = count(snapshot.droppedPackets);
     elements.statResets.textContent = count(snapshot.streamResets);
-    showError(elements.receiverError, state.actionError || snapshot.lastError || state.pollError);
+    showError(elements.receiverError, state.actionError || snapshot.microphoneError || snapshot.lastError || state.pollError);
   }
 
   function render() {
+    if (state.role) renderMicrophone(state.snapshot || {});
     if (state.role === "sender") renderSender();
     if (state.role === "receiver") renderReceiver();
   }
@@ -301,6 +325,15 @@
   elements.senderPort.addEventListener("input", senderConfigurationChanged);
   elements.receiverPort.addEventListener("input", saveReceiverSettings);
   elements.receiverBuffer.addEventListener("input", saveReceiverSettings);
+
+  for (const id of ["audioUseMic", "audioShareMic"]) {
+    const input = byId(id);
+    input.addEventListener("change", () => {
+      const enabled = input.checked;
+      const session = state.snapshot?.microphoneSession;
+      perform(input, () => call("set_microphone", { enabled, session }));
+    });
+  }
 
   elements.senderForm.addEventListener("submit", (event) => {
     event.preventDefault();

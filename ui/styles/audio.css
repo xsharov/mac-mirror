@@ -39,6 +39,8 @@
   box-shadow: 0 1px 5px #03173c88;
 }
 .audio-view { max-width: 920px; margin: auto; }
+.audio-panel .switch:has(input:disabled) { opacity: 0.45; cursor: default; }
+.audio-panel .toggle-row:has(input:checked) strong { color: var(--accent); }
 .audio-role-badge { border: 1px solid var(--line); padding: 7px 14px; font-size: 12px; }
 .audio-loading, .audio-panel {
   align-self: start;

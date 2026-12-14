@@ -1,8 +1,9 @@
 use super::capture::{AudioBlock, CaptureStream};
+mod mic;
 use crate::protocol::PlaybackKey;
 use audio_mirror_wire::{
-    MEDIA_COMMAND_PACKET_BYTES, MediaCommand, PACKET_BYTES, PacketHeader, StereoBlock,
-    decode_media_command, encode_packet,
+    MediaCommand, PACKET_BYTES, PacketHeader, StereoBlock, decode_media_command, encode_packet,
+    microphone,
 };
 use objc2_foundation::{NSBundle, NSString};
 use serde::Serialize;
@@ -44,6 +45,11 @@ enum SenderStatus {
 }
 
 struct RuntimeState {
+    stream: u32,
+    isolated: bool,
+    microphone: Option<u32>,
+    microphone_live: bool,
+    microphone_error: Option<String>,
     status: SenderStatus,
     destination: Option<String>,
     sent_packets: u64,
@@ -53,6 +59,10 @@ struct RuntimeState {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SenderSnapshot {
+    microphone_session: Option<String>,
+    microphone_enabled: bool,
+    microphone_live: bool,
+    microphone_error: Option<String>,
     status: SenderStatus,
     destination: Option<String>,
     sent_packets: u64,
@@ -159,10 +169,16 @@ impl SenderService {
             }
         })?;
         let stop = Arc::new(AtomicBool::new(false));
+        let header = new_stream_header();
         let runtime = Arc::clone(&self.runtime);
         {
             let mut state = runtime.lock().unwrap_or_else(|error| error.into_inner());
             *state = RuntimeState {
+                stream: header.ssrc,
+                isolated: capture.isolated,
+                microphone: None,
+                microphone_live: false,
+                microphone_error: None,
                 status: SenderStatus::Capturing,
                 destination: Some(destination.to_string()),
                 sent_packets: 0,
@@ -178,7 +194,7 @@ impl SenderService {
         let audio_stop = Arc::clone(&stop);
         let audio_thread = match thread::Builder::new()
             .name("audio-mirror-udp-sender".to_owned())
-            .spawn(move || send_loop(capture, socket, audio_stop, runtime))
+            .spawn(move || send_loop(capture, socket, audio_stop, runtime, header))
         {
             Ok(thread) => thread,
             Err(error) => {
@@ -195,6 +211,30 @@ impl SenderService {
         Ok(())
     }
 
+    pub fn set_microphone(&self, enabled: bool, session: Option<String>) -> Result<(), String> {
+        if enabled {
+            super::virtual_input::device()?;
+        }
+        let mut state = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        if enabled {
+            if state.status != SenderStatus::Capturing || session != Some(state.stream.to_string())
+            {
+                return Err("Start the audio stream first.".into());
+            }
+            if !state.isolated {
+                return Err("Cannot isolate the Windows microphone. Restart the stream.".into());
+            }
+            state
+                .microphone
+                .get_or_insert_with(|| rand::random::<u32>().max(1));
+        } else {
+            state.microphone = None;
+            state.microphone_live = false;
+        }
+        state.microphone_error = None;
+        Ok(())
+    }
+
     pub fn stop(&self) -> Result<(), String> {
         let mut slot = self
             .worker
@@ -206,6 +246,8 @@ impl SenderService {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         state.status = SenderStatus::Stopped;
+        state.microphone = None;
+        state.microphone_live = false;
         state.destination = None;
         state.last_error = None;
         result
@@ -217,6 +259,11 @@ impl SenderService {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         SenderSnapshot {
+            microphone_session: (state.status == SenderStatus::Capturing)
+                .then(|| state.stream.to_string()),
+            microphone_enabled: state.microphone.is_some(),
+            microphone_live: state.microphone_live,
+            microphone_error: state.microphone_error.clone(),
             status: state.status,
             destination: state.destination.clone(),
             sent_packets: state.sent_packets,
@@ -250,6 +297,11 @@ impl SenderWorker {
 impl RuntimeState {
     fn stopped() -> Self {
         Self {
+            stream: 0,
+            isolated: false,
+            microphone: None,
+            microphone_live: false,
+            microphone_error: None,
             status: SenderStatus::Stopped,
             destination: None,
             sent_packets: 0,
@@ -274,8 +326,8 @@ fn send_loop(
     socket: UdpSocket,
     stop: Arc<AtomicBool>,
     runtime: Arc<Mutex<RuntimeState>>,
+    mut header: PacketHeader,
 ) {
-    let mut header = new_stream_header();
     let mut packet = [0_u8; PACKET_BYTES];
     while !stop.load(Ordering::Acquire) {
         let block = match capture.recv_timeout(Duration::from_millis(100)) {
@@ -328,10 +380,16 @@ fn control_loop(
     stop: Arc<AtomicBool>,
     runtime: Arc<Mutex<RuntimeState>>,
 ) {
-    let mut buffer = [0_u8; MEDIA_COMMAND_PACKET_BYTES + 1];
+    let mut buffer = [0_u8; microphone::PACKET_SIZE + 1];
+    let mut mic = mic::Controller::default();
     while !stop.load(Ordering::Acquire) {
+        mic.tick(&socket, &runtime);
         match socket.recv_from(&mut buffer) {
             Ok((length, SocketAddr::V4(source))) if source == receiver => {
+                if length == microphone::PACKET_SIZE {
+                    mic.packet(&buffer[..length], &runtime);
+                    continue;
+                }
                 let Ok(command) = decode_media_command(&buffer[..length]) else {
                     continue;
                 };
@@ -355,6 +413,7 @@ fn control_loop(
             }
         }
     }
+    mic.shutdown(&socket, &runtime);
 }
 
 pub fn execute_media_command(command: MediaCommand) -> Result<(), String> {

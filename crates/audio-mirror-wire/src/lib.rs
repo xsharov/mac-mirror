@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
+pub mod microphone;
+
 pub const RTP_VERSION: u8 = 2;
 pub const PAYLOAD_TYPE: u8 = 96;
 pub const SAMPLE_RATE: u32 = 48_000;

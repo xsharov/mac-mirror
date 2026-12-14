@@ -52,8 +52,10 @@ pub(super) fn create_aggregate(
 pub(super) fn get_asbd(
     object: AudioObjectID,
     selector: u32,
+    scope: u32,
 ) -> Result<AudioStreamBasicDescription, CaptureError> {
     let mut address = property_address(selector);
+    address.mScope = scope;
     let mut size = size_of::<AudioStreamBasicDescription>() as u32;
     let mut value = MaybeUninit::<AudioStreamBasicDescription>::uninit();
     check("get_tap_format", unsafe {

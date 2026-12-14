@@ -1,5 +1,26 @@
 use audio_mirror_wire::MediaCommand;
 
+#[cfg(windows)]
+use crate::audio::ReceiverService as AudioService;
+#[cfg(target_os = "macos")]
+use crate::audio::SenderService as AudioService;
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn set_microphone(
+    service: tauri::State<'_, AudioService>,
+    enabled: bool,
+    session: Option<String>,
+) -> Result<(), String> {
+    service.set_microphone(enabled, session)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[tauri::command]
+pub fn set_microphone() -> Result<(), String> {
+    Err("Microphone sharing requires Windows and macOS".to_owned())
+}
+
 #[tauri::command]
 pub fn get_audio_role() -> &'static str {
     #[cfg(target_os = "macos")]
