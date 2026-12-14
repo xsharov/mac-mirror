@@ -6,8 +6,60 @@
   const path = document.getElementById("diagnosticsPath");
   const save = document.getElementById("saveDiagnosticsButton");
   const open = document.getElementById("openDiagnosticsButton");
+  const wifi = document.getElementById("wifiCheck");
+  const check = document.getElementById("checkWifiButton");
+  const result = document.getElementById("wifiResult");
   let polling = false;
   let saved = false;
+
+  function showWifi(...lines) {
+    result.replaceChildren(...lines.filter(Boolean).map((text) => {
+      const p = document.createElement("p");
+      p.textContent = text;
+      return p;
+    }));
+  }
+
+  function renderWifi(data) {
+    const time = (ms) => new Date(ms).toLocaleTimeString([], { hour12: false });
+    const range = `${time(data.sinceMs)} – ${time(data.checkedMs)}`;
+    if (!data.motionIntervals && !data.delays) {
+      showWifi("No recent input", "Move the mouse on this Mac from Windows, then check again.");
+      return;
+    }
+    if (!data.delays) {
+      showWifi("No delivery delays over 16 ms", range);
+      return;
+    }
+    const summary = !data.periods.length ? "No AWDL activity found in the log"
+      : data.overlaps ? `${data.overlaps} of ${data.delays} delays overlapped AWDL`
+      : "No timing overlap with AWDL";
+    const origin = data.incomingOverlaps
+      ? "Another device requested Universal Control. Try turning it off on the nearby Mac or iPad to compare."
+      : data.overlaps ? "The timing matches Apple peer-to-peer activity. This alone does not establish the cause." : "";
+    const detail = data.kernelMeasured
+      ? `${data.beforeSocket} of ${data.kernelMeasured} timed delays were already present when packets reached macOS.`
+      : "Kernel timing was unavailable.";
+    showWifi(summary, range, origin,
+      `${data.delays} delays over 16 ms, ${data.dragging} while dragging. Peak ${(data.longestUs / 1000).toFixed(1)} ms at ${time(data.longestAtMs)}.`,
+      detail, "Save report to include this check.");
+  }
+
+  wifi.hidden = !invoke || !/mac/i.test(navigator.platform || navigator.userAgent);
+  check.addEventListener("click", async () => {
+    if (wifi.hidden || check.disabled || save.disabled) return;
+    check.disabled = save.disabled = true;
+    result.classList.remove("is-error");
+    showWifi("Comparing input and Wi-Fi events…");
+    try {
+      renderWifi(await invoke("check_input_wifi"));
+    } catch (error) {
+      result.classList.add("is-error");
+      showWifi(String(error?.message || error || "Could not check Wi-Fi activity."));
+    } finally {
+      check.disabled = save.disabled = false;
+    }
+  });
 
   function row(label, value) {
     const item = document.createElement("div");
@@ -59,7 +111,7 @@
   }
 
   save.addEventListener("click", async () => {
-    save.disabled = true;
+    check.disabled = save.disabled = true;
     try {
       const file = await invoke("save_input_diagnostics");
       saved = true;
@@ -67,7 +119,7 @@
     } catch (error) {
       path.textContent = `Could not save report: ${String(error)}`;
     } finally {
-      save.disabled = false;
+      check.disabled = save.disabled = false;
     }
   });
   open.addEventListener("click", async () => {

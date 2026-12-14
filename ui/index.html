@@ -292,6 +292,14 @@
           </article>
           <article class="setup-card diagnostics-card">
             <div class="card-heading"><span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4.5 18 2.8-9H22"/></svg></span><div><h2>Input diagnostics</h2><p id="diagnosticsVersion">Checking diagnostics…</p></div></div>
+            <section class="wifi-check" id="wifiCheck" aria-label="Mouse delays" hidden>
+              <div class="wifi-heading">
+                <strong>Mouse delays</strong>
+                <button class="button button-secondary" type="button" id="checkWifiButton" aria-describedby="wifiNote">Check Wi-Fi</button>
+              </div>
+              <p id="wifiNote">Compare up to 15 minutes of input with Apple peer-to-peer Wi-Fi (AWDL) events in the macOS log. No network settings change.</p>
+              <div id="wifiResult" role="status" aria-live="polite"></div>
+            </section>
             <p class="diagnostics-note">Timing, queue sizes, and drag stages are recorded automatically. Clipboard contents, keystrokes, and file names are not recorded.</p>
             <dl class="diagnostics-grid" id="diagnosticsMetrics"></dl>
             <div class="diagnostics-actions">

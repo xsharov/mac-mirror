@@ -47,10 +47,33 @@ impl KeyTiming {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Arrival {
+    pub read_at: Instant,
+    pub kernel_wait: Option<Duration>,
+}
+
+#[cfg(test)]
+impl From<Instant> for Arrival {
+    fn from(read_at: Instant) -> Self {
+        Self {
+            read_at,
+            kernel_wait: None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Interval {
+    source: Duration,
+    arrival: Duration,
+    kernel_gap: Option<Duration>,
+}
+
 #[derive(Default)]
 pub(super) struct UdpTiming {
     last_sequence: Option<u64>,
-    last_motion: Option<(u32, Instant)>,
+    last_motion: Option<(u32, Arrival)>,
 }
 
 impl UdpTiming {
@@ -58,17 +81,42 @@ impl UdpTiming {
         self.last_motion = None;
     }
 
-    pub(super) fn observe(&mut self, sequence: u64, event: InputEvent, received_at: Instant) {
-        if let Some((source, arrival)) = self.interval(sequence, event, received_at) {
+    pub(super) fn observe(
+        &mut self,
+        sequence: u64,
+        event: InputEvent,
+        received: Arrival,
+        dragging: bool,
+    ) {
+        if let Some(Interval {
+            source,
+            arrival,
+            kernel_gap,
+        }) = self.interval(sequence, event, received)
+        {
             let excess = arrival.saturating_sub(source);
+            diagnostics::count(Counter::MotionIntervals);
             diagnostics::elapsed(Timing::MotionSourceGap, source);
             diagnostics::elapsed(Timing::MotionArrivalGap, arrival);
             diagnostics::elapsed(Timing::MotionExcessDelay, excess);
             if excess > Duration::from_millis(8) {
                 diagnostics::count(Counter::MotionDelayed8ms);
             }
-            if excess > Duration::from_millis(16) {
+            if excess.as_micros() > 16_000 {
                 diagnostics::count(Counter::MotionDelayed16ms);
+                let queued = received.read_at.elapsed();
+                diagnostics::event(
+                    "input.motion_gap",
+                    serde_json::json!({
+                        "sourceUs": source.as_micros(),
+                        "readGapUs": arrival.as_micros(),
+                        "excessUs": excess.as_micros(),
+                        "kernelGapUs": kernel_gap.map(|gap| gap.as_micros()),
+                        "kernelWaitUs": received.kernel_wait.map(|wait| wait.as_micros()),
+                        "queueUs": queued.as_micros(),
+                        "dragging": dragging,
+                    }),
+                );
             }
         }
     }
@@ -77,8 +125,8 @@ impl UdpTiming {
         &mut self,
         sequence: u64,
         event: InputEvent,
-        received_at: Instant,
-    ) -> Option<(Duration, Duration)> {
+        received: Arrival,
+    ) -> Option<Interval> {
         if let Some(previous) = self.last_sequence {
             if sequence <= previous {
                 diagnostics::count(Counter::UdpOutOfOrder);
@@ -95,10 +143,18 @@ impl UdpTiming {
             self.interrupt();
             return None;
         };
-        let (previous, arrival) = self.last_motion.replace((time, received_at))?;
+        let (previous, earlier) = self.last_motion.replace((time, received))?;
         let source = source_interval(previous, time)?;
-        let gap = received_at.checked_duration_since(arrival)?;
-        (gap < Duration::from_millis(250)).then_some((source, gap))
+        let arrival = received.read_at.checked_duration_since(earlier.read_at)?;
+        let kernel_gap = earlier
+            .kernel_wait
+            .zip(received.kernel_wait)
+            .and_then(|(before, after)| arrival.checked_add(before)?.checked_sub(after));
+        (arrival <= Duration::from_secs(5)).then_some(Interval {
+            source,
+            arrival,
+            kernel_gap,
+        })
     }
 }
 
@@ -169,15 +225,39 @@ mod tests {
         let mut timing = UdpTiming::default();
         let start = Instant::now();
         let end = start + Duration::from_micros(75_680);
-        assert_eq!(timing.interval(1, motion(35), start), None);
-        let (source, arrival) = timing.interval(2, motion(37), end).unwrap();
+        assert_eq!(timing.interval(1, motion(35), start.into()), None);
+        let Interval {
+            source,
+            arrival,
+            kernel_gap,
+        } = timing.interval(2, motion(37), end.into()).unwrap();
+        assert_eq!(kernel_gap, None);
         assert_eq!(source, Duration::from_millis(2));
         assert_eq!(
             arrival.saturating_sub(source),
             Duration::from_micros(73_680)
         );
-        let (source, arrival) = timing.interval(3, motion(39), end).unwrap();
+        let Interval {
+            source, arrival, ..
+        } = timing.interval(3, motion(39), end.into()).unwrap();
         assert_eq!(arrival.saturating_sub(source), Duration::ZERO);
+    }
+
+    #[test]
+    fn separates_wifi_gaps_from_a_slow_socket_reader_using_both_kernel_waits() {
+        let mut timing = UdpTiming::default();
+        let base = Instant::now();
+        let at = |read, wait| Arrival {
+            read_at: base + Duration::from_millis(read),
+            kernel_wait: Some(Duration::from_millis(wait)),
+        };
+        assert!(timing.interval(1, motion(1), at(4, 4)).is_none());
+        let late_reader = timing.interval(2, motion(3), at(100, 98)).unwrap();
+        assert_eq!(late_reader.kernel_gap, Some(Duration::from_millis(2)));
+        let late_packet = timing.interval(3, motion(5), at(420, 1)).unwrap();
+        assert_eq!(late_packet.kernel_gap, Some(Duration::from_millis(417)));
+        assert_eq!(late_packet.arrival, Duration::from_millis(320));
+        assert!(timing.interval(4, motion(7), at(6000, 0)).is_none());
     }
 
     #[test]
@@ -192,23 +272,27 @@ mod tests {
             (6, 59, 34),
             (5, 58, 35),
             (7, 60, 36),
-            (8, 61, 300),
+            (8, 61, 5300),
         ] {
             assert!(
                 timing
-                    .interval(sequence, motion(time), base + Duration::from_millis(offset))
+                    .interval(
+                        sequence,
+                        motion(time),
+                        (base + Duration::from_millis(offset)).into()
+                    )
                     .is_none()
             );
         }
-        let now = base + Duration::from_millis(301);
-        assert!(timing.interval(9, motion(62), now).is_some());
+        let now = base + Duration::from_millis(5301);
+        assert!(timing.interval(9, motion(62), now.into()).is_some());
         timing.interrupt();
-        assert!(timing.interval(10, motion(63), now).is_none());
+        assert!(timing.interval(10, motion(63), now.into()).is_none());
         let wheel = InputEvent::Pointer(PointerEvent::AxisDiscrete120 {
             axis: 0,
             value: 120,
         });
-        assert!(timing.interval(11, wheel, now).is_none());
-        assert!(timing.interval(12, motion(65), now).is_none());
+        assert!(timing.interval(11, wheel, now.into()).is_none());
+        assert!(timing.interval(12, motion(65), now.into()).is_none());
     }
 }

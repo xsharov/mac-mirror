@@ -15,6 +15,8 @@ use std::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+pub(crate) mod wifi;
+
 macro_rules! metrics {
     ($name:ident, $($(#[$attribute:meta])* $variant:ident => $label:literal),+ $(,)?) => {
         #[derive(Clone, Copy)]
@@ -28,6 +30,7 @@ metrics!(Counter,
     Captured => "captured", CaptureBackendDrops => "captureBackendDrops", UdpQueued => "udpQueued", UdpSent => "udpSent",
     UdpReceived => "udpReceived", UdpInvalid => "udpInvalid", UdpRejected => "udpRejected",
     UdpOutOfOrder => "udpOutOfOrder", UdpSequenceJumps => "udpSequenceJumps",
+    MotionIntervals => "motionIntervals",
     MotionDelayed8ms => "motionDelayed8ms", MotionDelayed16ms => "motionDelayed16ms",
     ReliableReceived => "reliableReceived", EmulationQueued => "emulationQueued",
     EmulationApplied => "emulationApplied", EmulationErrors => "emulationErrors",
@@ -105,6 +108,7 @@ fn metrics() -> &'static Metrics {
 struct History {
     records: VecDeque<Value>,
     latest: Value,
+    wifi_check: Option<wifi::Check>,
     directory: Option<PathBuf>,
     file_error: Option<String>,
 }
@@ -319,7 +323,7 @@ fn sample(previous: &mut [u64], interval: Duration) -> Value {
         .enumerate()
         .map(|(index, name)| (*name, stats.gauges[index].load(Ordering::Relaxed)))
         .collect();
-    json!({"kind":"sample", "atMs":now / 1000, "intervalMs":interval.as_millis(),
+    json!({"kind":"sample", "atMs":now / 1000, "unixMs":unix_ms(), "intervalMs":interval.as_millis(),
         "counters":counters, "totals":totals, "maxUs":max_us, "activeUs":active_us, "queues":gauges})
 }
 
@@ -404,15 +408,16 @@ pub fn get_input_diagnostics() -> Status {
 #[tauri::command]
 pub async fn save_input_diagnostics() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let (directory, records) = {
+        let (directory, records, wifi_check) = {
             let history = history().lock().map_err(|_| "diagnostics lock is poisoned")?;
-            (history.directory.clone().ok_or("diagnostics directory is unavailable")?, history.records.clone())
+            (history.directory.clone().ok_or("diagnostics directory is unavailable")?, history.records.clone(), history.wifi_check.clone())
         };
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let path = directory.join(format!("input-report-{}-{}.json", unix_ms(), std::process::id()));
         let report = json!({"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,
             "savedUnixMs":unix_ms(), "uptimeMs":metrics().origin.elapsed().as_millis(),
-            "sequenceNote":"Sequence jumps include reliable input; they do not directly measure UDP loss.","records":records});
+            "sequenceNote":"Sequence jumps include reliable input; they do not directly measure UDP loss.","records":records,
+            "wifiCheck":wifi_check});
         fs::write(&path, serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
         Ok(path.display().to_string())
     }).await.map_err(|error| error.to_string())?

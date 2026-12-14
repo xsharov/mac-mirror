@@ -6,3 +6,16 @@
 .diagnostics-grid dt { color: var(--muted); font-size: 11px; }
 .diagnostics-grid dd { margin: 4px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; }
 .diagnostics-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wifi-check {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--wash);
+  margin-bottom: 12px;
+  padding: 10px 12px;
+}
+.wifi-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.wifi-heading button { padding: 0 10px; height: 30px; font-size: 12px; }
+.wifi-check p { font-size: 12px; margin-top: 6px; }
+#wifiResult:not(:empty) { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 3px; }
+#wifiResult p:first-child { font-weight: 600; color: var(--text); }
+#wifiResult.is-error p:first-child { color: var(--danger); }

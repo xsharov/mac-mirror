@@ -533,7 +533,7 @@ async fn mac_pointer_returns_to_windows_without_a_native_capture_event() {
                         .handle_input(
                             source,
                             InputDatagram::new(session_id, transfer_id, sequence, outward),
-                            std::time::Instant::now(),
+                            std::time::Instant::now().into(),
                         )
                         .await;
                 }

@@ -270,7 +270,7 @@ enum NetworkEvent {
     #[cfg(any(windows, test))]
     LocalMediaKey(protocol::PlaybackKey),
     Disconnected(DeviceId, SessionId, String),
-    Input(SocketAddr, InputDatagram, std::time::Instant),
+    Input(SocketAddr, InputDatagram, motion_timing::Arrival),
     #[cfg(any(target_os = "macos", test))]
     ReturnEdge(EmulationHandle),
     InboundTransfer {

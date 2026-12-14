@@ -131,7 +131,7 @@ async fn print_screen_uses_the_active_reliable_channel_and_playback_needs_no_aud
             engine.handle_wire(id, playback(session_id)).await;
             assert!(commands.try_recv().is_err());
             engine
-                .consume_input(id, 8, 1, event, Some(std::time::Instant::now()))
+                .consume_input(id, 8, 1, event, Some(std::time::Instant::now().into()))
                 .await;
             assert!(requests.is_empty());
             engine.handle_wire(id, input(8)).await;

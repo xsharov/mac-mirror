@@ -328,6 +328,7 @@ pub fn run() {
             updates::check_app_update,
             updates::install_app_update,
             diagnostics::get_input_diagnostics,
+            diagnostics::wifi::check_input_wifi,
             diagnostics::save_input_diagnostics,
             diagnostics::open_input_diagnostics_folder,
             add_peer,

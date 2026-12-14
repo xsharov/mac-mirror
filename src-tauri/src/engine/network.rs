@@ -347,11 +347,14 @@ fn spawn_udp_receiver(
                     if let Some(wait) = wait {
                         diagnostics::elapsed(Timing::UdpKernelWait, wait);
                     }
-                    (length, address)
+                    (length, address, wait)
                 });
             #[cfg(not(target_os = "macos"))]
-            let result = socket.recv_from(&mut buffer).await;
-            let (length, address) = match result {
+            let result = socket
+                .recv_from(&mut buffer)
+                .await
+                .map(|(n, addr)| (n, addr, None));
+            let (length, address, kernel_wait) = match result {
                 Ok(received) => received,
                 Err(error)
                     if matches!(
@@ -377,14 +380,14 @@ fn spawn_udp_receiver(
                     continue;
                 }
             };
+            let arrival = motion_timing::Arrival {
+                read_at: std::time::Instant::now(),
+                kernel_wait,
+            };
             if let Ok(datagram) = protocol::decode_datagram(&buffer[..length]) {
                 diagnostics::count(Counter::UdpReceived);
                 let _ = event_tx
-                    .send(NetworkEvent::Input(
-                        address,
-                        datagram,
-                        std::time::Instant::now(),
-                    ))
+                    .send(NetworkEvent::Input(address, datagram, arrival))
                     .await;
             } else {
                 diagnostics::count(Counter::UdpInvalid);

@@ -70,9 +70,9 @@ impl Engine {
                     self.disconnect(id, error).await;
                 }
             }
-            NetworkEvent::Input(address, datagram, queued_at) => {
-                diagnostics::elapsed(Timing::NetworkQueue, queued_at.elapsed());
-                self.handle_input(address, datagram, queued_at).await;
+            NetworkEvent::Input(address, datagram, arrival) => {
+                diagnostics::elapsed(Timing::NetworkQueue, arrival.read_at.elapsed());
+                self.handle_input(address, datagram, arrival).await;
             }
             #[cfg(any(target_os = "macos", test))]
             NetworkEvent::ReturnEdge(handle) => {
@@ -344,7 +344,7 @@ impl Engine {
         &mut self,
         address: SocketAddr,
         datagram: InputDatagram,
-        received_at: std::time::Instant,
+        received_at: motion_timing::Arrival,
     ) {
         let Some(receiving) = self.receiving.as_ref() else {
             diagnostics::count(Counter::UdpRejected);
@@ -378,7 +378,7 @@ impl Engine {
         transfer_id: TransferId,
         sequence: u64,
         event: protocol::InputEvent,
-        udp_arrival: Option<std::time::Instant>,
+        udp_arrival: Option<motion_timing::Arrival>,
     ) {
         let Some(receiving) = self.receiving.as_mut() else {
             return;
@@ -394,7 +394,12 @@ impl Engine {
                 diagnostics::count(Counter::UdpRejected);
                 return;
             }
-            receiving.udp_timing.observe(sequence, event, received_at);
+            receiving.udp_timing.observe(
+                sequence,
+                event,
+                received_at,
+                !receiving.pressed_buttons.is_empty(),
+            );
         } else {
             diagnostics::count(Counter::ReliableReceived);
             if receiving

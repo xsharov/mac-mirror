@@ -8,6 +8,18 @@ The recorder uses a separate thread, a bounded event channel, atomic counters an
 
 ## Reading a report
 
+### Checking mouse stalls on a Mac
+
+After a pause, select **Settings → Input diagnostics → Check Wi-Fi** on the receiving Mac. Only this button queries the macOS unified log. It looks for AWDL (Apple Wireless Direct Link) activity and Universal Control requests. It does not change the network or access the microphone. Select **Save report** after the check to include its summary under `wifiCheck`. Raw macOS log messages and device identifiers are discarded. The report can still be saved when macOS does not provide these events.
+
+The check uses up to 15 minutes of the current session’s retained records. The displayed times show the actual window. A gap counts once if any part of it intersects an observed AWDL period. An incoming request can occur while Universal Control is off on the receiving Mac. A match is a timing correlation. Other services share AWDL, and macOS can omit markers. Missing markers do not rule out Wi-Fi delays. Try the same movement with Universal Control off on the other Mac or iPad, or with a wired connection.
+
+Each `input.motion_gap` records a single pair of consecutive motion packets with more than 16 ms of excess delivery time. `sourceUs` comes from the sender’s relative timestamps. `readGapUs` measures time between socket reads. `kernelGapUs` subtracts the change in waiting time for **both** packets, when available. `kernelWaitUs` measures how long the later packet waited to be read. `queueUs` measures the subsequent wait before the engine processed it. `dragging` indicates whether a button was held. None of these fields records a position or a key. Delays already present at the kernel can include sender scheduling and delivery across the network.
+
+Only stamped motion pairs with at most 16 ms between source events and at most five seconds between reads count toward `motionIntervals`. Reliable events, scrolls and discontinuities in sequence numbers interrupt the measurement. Per-second maxima elsewhere in the report can come from different motion pairs.
+
+### Timing and queue metrics
+
 | Signal | Meaning |
 | --- | --- |
 | `captured`, `udpQueued`, `udpSent` | Events leaving the capture backend, entering the UDP sender, and successfully submitted to the socket. Capture also includes reliable keys/buttons, so these rates need not be equal. |

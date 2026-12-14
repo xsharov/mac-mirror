@@ -31,6 +31,7 @@ function fixture(role, phase) {
   const universalControl = { enabled: innerWidth >= 1000, managed: false };
   let failControlWrite = false;
   let failControlRead = false;
+  let wifiMode = "match";
   const receiver = {
     status: "receiving", activePeer: "192.0.2.77", port: 49151, bufferMilliseconds: 120, volumePercent: 70
   };
@@ -87,6 +88,17 @@ function fixture(role, phase) {
       case "get_input_diagnostics": return { directory: "/logs", version: "test",
         platform: role === "sender" ? "macos" : "windows",
         latest: { counters: { motionPosts: 256 }, maxUs: { motionExcessDelay: 8123 } } };
+      case "check_input_wifi":
+        if (wifiMode === "error") throw new Error("System log unavailable");
+        return {
+          checkedMs: 1797246600000, sinceMs: 1797245700000, longestAtMs: 1797246401800,
+          motionIntervals: wifiMode === "empty" ? 0 : 24000,
+          delays: ["empty", "clear"].includes(wifiMode) ? 0 : 86, dragging: 2,
+          beforeSocket: 85, kernelMeasured: 86, longestUs: 96500,
+          periods: wifiMode === "missing" ? [] : [{}],
+          overlaps: wifiMode === "match" ? 82 : 0, incomingOverlaps: wifiMode === "match" ? 12 : 0
+        };
+      case "save_input_diagnostics": return "/logs/diagnostics.json";
       case "check_app_update": return { current: "0.2.1", available: role === "sender" ? "0.2.2" : null };
       case "install_app_update": return;
       case "list_monitors": return [{ id: "screen", name: "Studio monitor", currentInput: 15 }];
@@ -234,6 +246,38 @@ function fixture(role, phase) {
       check(writes().length === 4 && writes()[2].args.enabled !== initial && writes()[3].args.enabled === initial,
         "Universal Control did not round-trip");
       fits("#universalControlSetting");
+    }
+    async function checkWifi() {
+      const box = find("#wifiCheck");
+      const button = find("#checkWifiButton");
+      const save = find("#saveDiagnosticsButton");
+      const result = find("#wifiResult");
+      const checks = () => calls.filter(({name}) => name === "check_input_wifi").length;
+      check(checks() === 0, "Read system events without an explicit request");
+      check(box.hidden === (role !== "sender"), "Wrong Wi-Fi check visibility");
+      if (role !== "sender") return;
+      reachable("#checkWifiButton");
+      button.click();
+      button.click();
+      check(save.disabled && button.disabled, "Actions must wait for Wi-Fi analysis");
+      await settle();
+      check(checks() === 1 && !save.disabled && !button.disabled, "Duplicate Wi-Fi check");
+      for (const text of ["82 of 86", "Another device", "96.5 ms", "2 while dragging", "85 of 86"]) {
+        check(result.textContent.includes(text), "Wi-Fi summary missing " + text);
+      }
+      fits("#wifiCheck");
+      await click("#saveDiagnosticsButton");
+      check(find("#diagnosticsPath").textContent.includes("diagnostics.json"), "Report path missing");
+      for (const [mode, text] of [
+        ["error", "System log unavailable"], ["clear", "No delivery delays"],
+        ["empty", "No recent input"], ["missing", "No AWDL activity"], ["other", "No timing overlap"]
+      ]) {
+        wifiMode = mode;
+        await click("#checkWifiButton");
+        check(result.textContent.includes(text) && !result.textContent.includes("82 of 86"),
+          "Unexpected Wi-Fi check result for " + mode);
+        check(!button.disabled && !save.disabled, "Diagnostics stayed locked after " + mode);
+      }
     }
     async function checkGuide() {
       const guide = find("#permissionGuide");
@@ -407,6 +451,7 @@ function fixture(role, phase) {
         check(saved?.windowsRussianLayout === initiallyEnabled, "Russian PC layout was not saved");
         check(find("#windowsRussianLayoutInput").checked === initiallyEnabled, "Snapshot reset Russian PC layout");
       }
+      await checkWifi();
       reachable("#saveDiagnosticsButton");
       const timings = find("#diagnosticsMetrics").textContent;
       check(timings.includes("Network jitter") === (role === "sender"), "Incorrect mouse diagnostics for this platform");
