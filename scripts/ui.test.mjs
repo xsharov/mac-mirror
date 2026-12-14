@@ -28,6 +28,9 @@ function fixture(role, phase) {
   let failRequest = true;
   let failInitial = phase === "escape";
   let delayedRead;
+  const universalControl = { enabled: innerWidth >= 1000, managed: false };
+  let failControlWrite = false;
+  let failControlRead = false;
   const receiver = {
     status: "receiving", activePeer: "192.0.2.77", port: 49151, bufferMilliseconds: 120, volumePercent: 70
   };
@@ -74,6 +77,13 @@ function fixture(role, phase) {
         if (failRequest) throw new Error("Permission request failed");
         return { ...permissions };
       case "get_startup_state": return { supported: role === "receiver", enabled: false };
+      case "get_universal_control_state":
+        if (failControlRead) throw new Error("Cannot read settings");
+        return { ...universalControl };
+      case "set_universal_control_enabled":
+        if (failControlWrite) throw new Error("Cannot apply settings");
+        universalControl.enabled = args.enabled;
+        return { ...universalControl };
       case "get_input_diagnostics": return { directory: "/logs", version: "test",
         platform: role === "sender" ? "macos" : "windows",
         latest: { counters: { motionPosts: 256 }, maxUs: { motionExcessDelay: 8123 } } };
@@ -180,6 +190,50 @@ function fixture(role, phase) {
       await click("#audioReceiverPanel #audioReceiverStart");
       check(receiver.status === "listening" && receiver.port === 49152 && receiver.bufferMilliseconds === 150,
         "Receiver did not start with the selected port and buffer");
+    }
+    async function checkUniversalControl() {
+      const setting = find("#universalControlSetting");
+      const input = find("#universalControlInput");
+      const error = find("#universalControlError");
+      const writes = () => calls.filter(({name}) => name === "set_universal_control_enabled");
+      check(setting.hidden === (role !== "sender"), "Universal Control shown on wrong platform");
+      check(writes().length === 0, "Universal Control changed without a click");
+      if (role !== "sender") {
+        check(!calls.some(({name}) => name.includes("universal_control")), "Read macOS setting on Windows");
+        return;
+      }
+      const initial = universalControl.enabled;
+      check(input.checked === initial && !input.disabled, "Incorrect Universal Control state");
+      check(setting.textContent.includes("mouse latency over Wi-Fi"), "Missing latency warning");
+      const toggle = 'label[for="universalControlInput"]';
+      await click(toggle);
+      check(input.checked !== initial && writes().length === 1 && writes()[0].args.enabled === !initial,
+        "Universal Control did not apply once");
+      check(!calls.some(({name}) => name === "update_settings"), "Universal Control restarted the app");
+      failControlWrite = true;
+      await click(toggle);
+      check(input.checked !== initial && !error.hidden && !input.disabled, "Failed write lost system state");
+      failControlWrite = false;
+      const refresh = async () => {
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+      };
+      universalControl.enabled = initial;
+      universalControl.managed = true;
+      await refresh();
+      check(input.checked === initial && input.disabled && error.hidden, "Managed macOS preference is editable");
+      failControlRead = true;
+      await refresh();
+      check(input.disabled && !error.hidden && input.parentElement.hidden, "Failed read guessed the switch state");
+      failControlRead = false;
+      universalControl.managed = false;
+      await refresh();
+      check(!input.disabled && error.hidden && writes().length === 2, "Universal Control refresh changed macOS");
+      await click(toggle);
+      await click(toggle);
+      check(writes().length === 4 && writes()[2].args.enabled !== initial && writes()[3].args.enabled === initial,
+        "Universal Control did not round-trip");
+      fits("#universalControlSetting");
     }
     async function checkGuide() {
       const guide = find("#permissionGuide");
@@ -300,6 +354,8 @@ function fixture(role, phase) {
       check(find("#addCard").scrollHeight <= find("#addCard").clientHeight + 1, "Add device needs scrolling without pending approvals");
       await checkAudio();
       find("#settingsTab").click();
+      await settle();
+      await checkUniversalControl();
       fits(".setup-grid");
       for (const item of document.querySelectorAll(".setup-card:not([hidden])")) {
         check(item.scrollWidth <= item.clientWidth, "Settings card needs horizontal scrolling");
@@ -345,6 +401,7 @@ function fixture(role, phase) {
       const saved = calls.find(({name}) => name === "update_settings")?.args.request;
       check(saved?.[option] === !initiallyEnabled, "Setting was not saved " + option);
       check(saved?.linearMouseMovement && saved?.clipboardEnabled, "Other input preferences changed");
+      check(!("universalControl" in saved), "Stored a macOS system preference in the app config");
       check(input.checked !== initiallyEnabled, "Snapshot reset the saved " + option);
       if (role === "sender") {
         check(saved?.windowsRussianLayout === initiallyEnabled, "Russian PC layout was not saved");
@@ -395,7 +452,7 @@ for (const [width, height, role, phases = [""]] of [
           "--headless", "--no-first-run", "--disable-background-networking",
           ...(width === 840 ? ["--force-dark-mode"] : []),
           "--user-data-dir=" + join(directory, `profile-${w}-${h}`), "--force-device-scale-factor=1",
-          `--window-size=${w},${h}`, "--virtual-time-budget=350", "--dump-dom", pathToFileURL(page).href
+          `--window-size=${w},${h}`, "--virtual-time-budget=500", "--dump-dom", pathToFileURL(page).href
         ], { windowsHide: true, encoding: "utf8", timeout: 30000 });
         assert.equal(result.status, 0, result.error?.message || result.stderr);
         const data = result.stdout.match(/<title>result-([a-zA-Z0-9+/=]+)<\/title>/);

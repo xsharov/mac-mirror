@@ -217,6 +217,15 @@
               <div><h2>General</h2><p>Saving restarts the local service.</p></div>
             </div>
             <p class="recovery-notice" id="recoveryNotice" role="alert" hidden></p>
+            <div class="universal-control" id="universalControlSetting" hidden>
+              <label class="toggle-row" for="universalControlInput">
+                <strong id="universalControlName">Universal Control</strong>
+                <span class="switch"><input id="universalControlInput" type="checkbox" role="switch" aria-labelledby="universalControlName" aria-describedby="universalControlHint universalControlStatus" disabled><span></span></span>
+              </label>
+              <p id="universalControlHint">Sharing input with another Mac or iPad may increase mouse latency over Wi-Fi.</p>
+              <p id="universalControlStatus" role="status">Checking macOS settings…</p>
+              <p class="peer-error" id="universalControlError" role="alert" hidden></p>
+            </div>
             <form id="settingsForm">
               <div class="field-row">
                 <label class="field"><span>Device name</span><input id="deviceNameInput" name="deviceName" type="text" autocomplete="off" required></label>
@@ -345,6 +354,7 @@
   <script src="./app.js" defer></script>
   <script src="./permissions.js" defer></script>
   <script src="./startup.js" defer></script>
+  <script src="./universal-control.js" defer></script>
   <script src="./updates.js" defer></script>
   <script src="./audio.js" defer></script>
   <script src="./diagnostics.js" defer></script>

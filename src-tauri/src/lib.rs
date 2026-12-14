@@ -17,6 +17,7 @@ mod permissions;
 mod protocol;
 mod startup;
 mod tray;
+mod universal_control;
 mod updates;
 
 use engine::{EngineHandle, EngineSnapshot};
@@ -347,6 +348,8 @@ pub fn run() {
             toggle_monitor_input,
             startup::get_startup_state,
             startup::set_startup_enabled,
+            universal_control::get_universal_control_state,
+            universal_control::set_universal_control_enabled,
             audio_commands::get_audio_role,
             audio_commands::configure_sender,
             audio_commands::start_sender,

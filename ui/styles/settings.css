@@ -28,6 +28,18 @@
 }
 .toggle-row small, .shortcut-settings-heading small { display: block; font-size: 12px; margin-top: 2px; }
 .settings-card .button { margin-top: var(--gap); }
+.universal-control {
+  margin-bottom: var(--gap);
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--wash);
+}
+.universal-control .toggle-row { margin: 0; padding: 0; border: 0; }
+.universal-control p { font-size: 12px; margin-top: 5px; }
+.universal-control:has(input:checked) #universalControlHint { color: var(--warning); }
+.universal-control input:disabled + span { opacity: .55; cursor: default; }
+.universal-control [role="status"] { color: var(--muted-strong); font-weight: 500; }
 .recovery-notice { margin-bottom: 12px; color: var(--warning); }
 .monitor-list, .monitor-bindings, .permission-list { display: grid; gap: 9px; }
 .monitor-bindings, .permission-list, .support-note { margin-bottom: var(--gap); }
