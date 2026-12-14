@@ -39,10 +39,30 @@ async fn connect_peer(
     event_tx: tokio_mpsc::Sender<NetworkEvent>,
 ) -> Result<Connection, ConnectError> {
     use ConnectError::{Failed, Rejected};
-    let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
-        .await
-        .map_err(|_| Failed("connection timed out".to_owned()))?
-        .map_err(|error| Failed(error.to_string()))?;
+    let stream = match timeout(CONNECT_TIMEOUT, TcpStream::connect(address)).await {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(error)) => {
+            diagnostics::event(
+                "network.connect_failed",
+                serde_json::json!({
+                    "reason": format!("{:?}", error.kind()), "os_code":error.raw_os_error(),
+                }),
+            );
+            let message = if error.kind() == std::io::ErrorKind::ConnectionRefused {
+                "Connection refused. Check that Mac Mirror is running on the other device. Retrying automatically.".to_owned()
+            } else {
+                error.to_string()
+            };
+            return Err(Failed(message));
+        }
+        Err(_) => {
+            diagnostics::event(
+                "network.connect_failed",
+                serde_json::json!({"reason":"timeout"}),
+            );
+            return Err(Failed("connection timed out".to_owned()));
+        }
+    };
     stream
         .set_nodelay(true)
         .map_err(|error| Failed(error.to_string()))?;
@@ -61,7 +81,15 @@ async fn connect_peer(
     .await
     .map_err(|_| Failed("handshake write timed out".to_owned()))?
     .map_err(|error| Failed(error.to_string()))?;
-    let response = wait_for_approval(&mut reader).await.map_err(Failed)?;
+    let response = wait_for_approval(&mut reader).await.map_err(|error| {
+        diagnostics::event(
+            "network.handshake_failed",
+            serde_json::json!({
+                "timeout":error.ends_with("timed out"),
+            }),
+        );
+        Failed(error)
+    })?;
     match response.message {
         WireMessage::Approved {
             session_id,
@@ -92,18 +120,23 @@ async fn wait_for_approval<R>(reader: &mut R) -> Result<protocol::PeerHandshake,
 where
     R: tokio::io::AsyncRead + Unpin,
 {
-    let deadline = tokio::time::Instant::now() + APPROVAL_TIMEOUT;
+    let start = tokio::time::Instant::now();
+    let mut deadline = start + CONNECT_TIMEOUT;
+    let mut failure = "handshake response timed out";
     loop {
         if tokio::time::Instant::now() >= deadline {
-            return Err("approval timed out".to_owned());
+            return Err(failure.to_owned());
         }
         let response = tokio::time::timeout_at(deadline, protocol::read_peer_handshake(reader))
             .await
-            .map_err(|_| "approval timed out".to_owned())?
+            .map_err(|_| failure.to_owned())?
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "connection closed".to_owned())?;
         match response.message {
-            WireMessage::AwaitingApproval => {}
+            WireMessage::AwaitingApproval => {
+                deadline = start + APPROVAL_TIMEOUT;
+                failure = "approval timed out";
+            }
             WireMessage::Approved { .. } | WireMessage::Rejected { .. } => {
                 return Ok(response);
             }

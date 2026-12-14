@@ -1,3 +1,34 @@
+struct ConnectAttempt {
+    task: tokio::task::AbortHandle,
+    expedite: Option<oneshot::Sender<()>>,
+}
+
+impl ConnectAttempt {
+    fn id(&self) -> tokio::task::Id {
+        self.task.id()
+    }
+
+    fn abort(self) {
+        self.task.abort();
+    }
+
+    fn expedite(&mut self) {
+        if let Some(signal) = self.expedite.take() {
+            let _ = signal.send(());
+        }
+    }
+}
+
+async fn wait_for_retry(delay: Duration, expedite: oneshot::Receiver<()>) {
+    let start = tokio::time::Instant::now();
+    tokio::select! {
+        _ = tokio::time::sleep_until(start + delay) => (),
+        Ok(()) = expedite => {
+            tokio::time::sleep_until(start + delay.min(RECONNECT_MIN_DELAY)).await;
+        }
+    }
+}
+
 impl Engine {
     async fn heartbeat(&mut self) {
         self.network_tasks.retain(|task| !task.is_finished());
@@ -88,16 +119,23 @@ impl Engine {
         }
         let settings = self.settings.clone();
         let tx = self.event_tx.clone();
+        let (expedite, signal) = oneshot::channel();
         let task = tokio::task::spawn_local(async move {
             if !delay.is_zero() {
-                sleep(delay).await;
+                wait_for_retry(delay, signal).await;
             }
             let result = connect_peer(peer, address, settings, tx.clone()).await;
             let _ = tx
                 .send(NetworkEvent::ConnectResult(id, tokio::task::id(), result))
                 .await;
         });
-        self.connecting.insert(id, task.abort_handle());
+        self.connecting.insert(
+            id,
+            ConnectAttempt {
+                task: task.abort_handle(),
+                expedite: (!delay.is_zero()).then_some(expedite),
+            },
+        );
     }
 
     fn switch_monitor(&self, id: DeviceId, local: bool) {

@@ -351,7 +351,25 @@ impl Engine {
 
     async fn disconnect(&mut self, id: DeviceId, error: String) {
         let peer_id = self.peer_id_for_connection(id);
-        self.connections.remove(&id);
+        let lost_session = if let Some(connection) = self.connections.remove(&id) {
+            let reason = match error.as_str() {
+                "connection timed out" => "heartbeat_timeout",
+                "connection closed" => "closed",
+                "control write timed out" => "write_timeout",
+                "control queue is full" => "queue_full",
+                "control connection closed" => "writer_closed",
+                _ => "io",
+            };
+            diagnostics::event(
+                "network.disconnected",
+                serde_json::json!({
+                    "reason":reason, "last_seen_ms":connection.last_seen.elapsed().as_millis(),
+                }),
+            );
+            true
+        } else {
+            false
+        };
         self.refresh_file_drag_edges();
         self.remote_clipboard_sequences.remove(&peer_id);
         self.fail_file_transfers_for_peer(peer_id, &error);
@@ -377,7 +395,12 @@ impl Engine {
             .filter(|peer| peer.enabled)
             .cloned()
         {
-            self.schedule_connect(peer, Duration::from_secs(2));
+            let delay = if lost_session {
+                RECONNECT_MIN_DELAY
+            } else {
+                RECONNECT_DELAY
+            };
+            self.schedule_connect(peer, delay);
         }
     }
 

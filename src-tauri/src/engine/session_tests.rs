@@ -84,6 +84,79 @@ fn endpoints_are_ipv4_with_a_nonzero_port() {
 }
 
 #[tokio::test]
+async fn edge_expedites_one_retry_without_replaying_input_after_disconnect() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let peer = PeerConfig::new(address.to_string(), Edge::Left);
+            let id = peer.id;
+            let mut engine = test_engine(directory.path(), vec![peer.clone()]);
+            engine.capture_handles.insert(1, id);
+            engine.schedule_connect(peer, RECONNECT_DELAY);
+            let attempt = engine.connecting[&id].id();
+            for _ in 0..100 {
+                engine.handle_capture(Ok((1, CaptureEvent::Begin))).await;
+                assert!(engine.control.is_none());
+                assert_eq!(engine.connecting[&id].id(), attempt);
+            }
+            let remote = DeviceId::new();
+            for session_id in [17, 18] {
+                let (mut client, _) = timeout(Duration::from_millis(1500), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(
+                    protocol::read_handshake_frame(&mut client).await.unwrap(),
+                    Some(WireMessage::Hello { .. })
+                ));
+                protocol::write_handshake_frame(
+                    &mut client,
+                    &WireMessage::Approved {
+                        session_id,
+                        device_id: remote,
+                        device_name: "test".into(),
+                        udp_port: address.port(),
+                    },
+                )
+                .await
+                .unwrap();
+                let event = timeout(Duration::from_secs(2), engine.event_rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                engine.handle_network(event).await;
+                assert!(engine.control.is_none());
+                assert_eq!(engine.connections[&id].session_id, session_id);
+                engine.handle_capture(Ok((1, CaptureEvent::Begin))).await;
+                let enter = timeout(Duration::from_secs(2), protocol::read_frame(&mut client))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(enter, WireMessage::Enter { session_id: s, .. } if s == session_id)
+                );
+                if session_id == 17 {
+                    engine.control.as_mut().unwrap().pressed_keys.insert(30);
+                    drop(client);
+                    let event = timeout(Duration::from_secs(2), engine.event_rx.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    engine.handle_network(event).await;
+                    assert!(engine.control.is_none() && engine.snapshot.active_peer.is_none());
+                    assert!(engine.connecting.contains_key(&id));
+                } else {
+                    assert!(engine.control.as_ref().unwrap().pressed_keys.is_empty());
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn ignores_late_approval_after_disable_and_reenable() {
     LocalSet::new()
         .run_until(async {

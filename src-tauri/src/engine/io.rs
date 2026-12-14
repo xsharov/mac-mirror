@@ -472,11 +472,15 @@ impl Engine {
         };
         match event {
             CaptureEvent::Begin => {
-                diagnostics::event("input.capture_begin", serde_json::json!({"handle":handle}));
                 if self.begin_control(peer_id).await.is_err() {
                     self.release_control().await;
+                    if let Some(attempt) = self.connecting.get_mut(&peer_id) {
+                        attempt.expedite();
+                    }
                     #[cfg(windows)]
                     self.wake_peer(peer_id);
+                } else {
+                    diagnostics::event("input.capture_begin", serde_json::json!({"handle":handle}));
                 }
             }
             CaptureEvent::Input(input) => {

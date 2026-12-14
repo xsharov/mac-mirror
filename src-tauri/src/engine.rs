@@ -69,6 +69,8 @@ use crate::{
 const CONTROL_QUEUE: usize = 256;
 const INPUT_QUEUE: usize = 2048;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+const RECONNECT_MIN_DELAY: Duration = Duration::from_millis(350);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
 const PEER_STALE_AFTER: Duration = Duration::from_secs(7);
@@ -364,7 +366,7 @@ struct Engine {
     connections: HashMap<DeviceId, Connection>,
     #[cfg(windows)]
     wake_targets: HashMap<DeviceId, wake::WakeTarget>,
-    connecting: HashMap<DeviceId, tokio::task::AbortHandle>,
+    connecting: HashMap<DeviceId, ConnectAttempt>,
     file_transfers: HashMap<FileTransferId, ManagedFileTransfer>,
     next_file_transfer_order: u64,
     remote_clipboard_sequences: HashMap<DeviceId, (SessionId, u64)>,

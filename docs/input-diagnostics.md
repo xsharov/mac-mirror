@@ -26,7 +26,13 @@ The recorder uses a separate thread, a bounded event channel, atomic counters an
 | `activeUs` | Handlers still active when the recorder sampled them, including handlers that never returned. Overlapping operations of one kind report the continuous busy interval beginning with the first call. |
 | `udpSequenceJumps`, `udpOutOfOrder` | Sequence jumps and backward/duplicate UDP sequence numbers. TCP and UDP share a sequence space, so jumps are **not a packet-loss count**. |
 
-Each session records version, platform, process ID and wall-clock start time. Event timestamps within a process use its monotonic uptime. Do not subtract timestamps from different machines as though their clocks were synchronized.
+Each session records version, platform, process ID and wall-clock start time. Events include the wall clock in `unixMs` and monotonic uptime in `atMs`. Use the wall clock to match an event with an OS crash report after the computer has slept. Compare monotonic times within one process only.
+
+## Loss of control
+
+`network.disconnected` records a lost session, the failure category and the time since the last control frame. Look for `network.connect_failed` (TCP error and OS code where available), `network.handshake_failed` (TCP opened but approval failed) and `network.connected` (session installed). A refused connection can indicate the other application stopped. Compare its session history and OS crash reports before restarting it.
+
+After a session ends, the first retry waits 350 ms. Further retries normally wait two seconds. Touching the edge shortens a pending wait to a minimum of 350 ms without cancelling an active connection attempt. The first handshake response has three seconds. An explicit approval prompt keeps the original five-minute deadline. Input stays local during reconnection and requires a fresh crossing after the link recovers.
 
 The `input.priority` events report the Windows process class, relative thread priority and success of the HighQoS request for each input worker. On Mac they show the QoS of the engine and emulation threads. Compare `motionExcessDelay` with `udpKernelWait`, `networkQueue` and `motionDeadlineLate` to locate a stall. Each value is an independent maximum within the interval, so two maxima can describe different packets. The Windows runtime probe can also reflect OS timer granularity.
 

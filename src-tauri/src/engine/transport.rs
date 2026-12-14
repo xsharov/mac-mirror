@@ -115,6 +115,10 @@ impl Engine {
             }
             self.connections.remove(&existing_id);
         }
+        diagnostics::event(
+            "network.connected",
+            serde_json::json!({"outbound":connection.outbound}),
+        );
         self.connections.insert(id, connection);
         #[cfg(windows)]
         self.remember_wake_target(id);

@@ -2,6 +2,38 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test(start_paused = true)]
+async fn silent_and_partial_handshakes_expire_before_manual_approval() {
+    for data in [&[][..], &[0, 0, 0, 16, 1]] {
+        let (mut reader, mut writer) = tokio::io::duplex(64);
+        writer.write_all(data).await.unwrap();
+        let start = tokio::time::Instant::now();
+        assert_eq!(
+            wait_for_approval(&mut reader).await.unwrap_err(),
+            "handshake response timed out"
+        );
+        assert_eq!(start.elapsed(), CONNECT_TIMEOUT);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_delay_is_bounded_even_when_the_edge_is_held() {
+    for expedited in [false, true] {
+        let (tx, rx) = oneshot::channel();
+        if expedited {
+            tx.send(()).unwrap();
+        }
+        let start = tokio::time::Instant::now();
+        wait_for_retry(RECONNECT_DELAY, rx).await;
+        let expected = if expedited {
+            RECONNECT_MIN_DELAY
+        } else {
+            RECONNECT_DELAY
+        };
+        assert_eq!(start.elapsed(), expected);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn repeated_waiting_messages_do_not_extend_approval_deadline() {
     let (mut reader, mut writer) = tokio::io::duplex(4096);
     let task = tokio::spawn(async move { wait_for_approval(&mut reader).await });

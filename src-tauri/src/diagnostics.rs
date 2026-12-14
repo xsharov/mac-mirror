@@ -208,8 +208,15 @@ impl Drop for Span {
 
 pub fn event(stage: &'static str, fields: Value) {
     if let Some(tx) = EVENTS.get()
-        && tx.try_send(json!({"kind":"event", "atMs":metrics().origin.elapsed().as_millis(), "stage":stage, "fields":fields})).is_err()
-    { count(Counter::EventsDropped); }
+        && tx
+            .try_send(json!({
+                "kind":"event", "atMs":metrics().origin.elapsed().as_millis(),
+                "unixMs":unix_ms(), "stage":stage, "fields":fields,
+            }))
+            .is_err()
+    {
+        count(Counter::EventsDropped);
+    }
 }
 
 pub fn initialize(directory: PathBuf) {
