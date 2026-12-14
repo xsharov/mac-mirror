@@ -32,6 +32,8 @@ Only stamped motion pairs with at most 16 ms between source events and at most f
 | `maxUs.udpSendCall` | Time in the socket send operation, including waits for write readiness. |
 | `maxUs.udpKernelWait` | On a supported IPv4 Mac socket, time from the kernel receive timestamp to the application reading the datagram, using the local Mach clock. It includes time waiting in the socket queue. |
 | `maxUs.motionDeadlineLate` | Time the Mac input worker exceeded the scheduled dispatch deadline for the first motion in a paced batch. Deliberate smoothing and early flushes are excluded. |
+| `motionPredicted`, `motionCorrected` | macOS cursor posts during extrapolation and reconciliation, including a return to the confirmed point before a button. These are counts of posts. A single stall can produce several posts. |
+| `motionPosts`, `maxUs.motionPostGap` | Cursor posts and the largest measured interval between posts. These include predicted and corrective movement. Compare with `motionDelayed16ms` and `maxUs.motionExcessDelay` to distinguish a smoother cursor from better delivery. |
 | `maxUs.keyDeliveryExcess` | Extra time between processing consecutive keyboard events relative to their original spacing on Windows. The maximum excludes source intervals over two seconds, long idle gaps and peers without timestamps. This includes transport and processing delays. Key codes and text are never recorded. |
 | `maxUs.emulationCall`, `pointerSample`, `pointerPost`, `displayRefresh` | Time spent applying input and in individual CoreGraphics operations. |
 | `maxUs.clipboard`, `fileBridge`, `commands`, `engineNetwork`, `engineCapture` | Input-engine handler duration, including awaited work. Compare with runtime lateness to distinguish a blocked runtime from an engine awaiting another service. |
@@ -39,6 +41,12 @@ Only stamped motion pairs with at most 16 ms between source events and at most f
 | `udpSequenceJumps`, `udpOutOfOrder` | Sequence jumps and backward/duplicate UDP sequence numbers. TCP and UDP share a sequence space, so jumps are **not a packet-loss count**. |
 
 Each session records version, platform, process ID and wall-clock start time. Events include the wall clock in `unixMs` and monotonic uptime in `atMs`. Use the wall clock to match an event with an OS crash report after the computer has slept. Compare monotonic times within one process only.
+
+### Checking prediction
+
+On the receiving Mac, compare two similar runs with **Linear mouse movement** on. Change **Predict mouse movement** between runs and select **Save and restart**. Keep the network and screen layout unchanged. Move steadily, stop on a small target, reverse direction, click, then drag. Prediction requires recent timestamped motion in a consistent direction and an empty playback queue. It cannot cross a display boundary. A click, scroll, keyboard event or handoff ends prediction immediately.
+
+Windows sends a zero-displacement, zero-timestamp motion datagram after handoff acknowledgement and once after 9 ms without further input. These signals count as UDP traffic and interrupt the sequence of measured motion intervals. A receiving Mac waits for at least one such signal per handoff before predicting. A missing stop signal can cause temporary overshoot. Prediction never changes the confirmed position, which is computed from received deltas. It cannot reconstruct a lost datagram.
 
 ## Loss of control
 

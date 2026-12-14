@@ -134,6 +134,8 @@ impl CaptureService {
 }
 
 enum EmulationRequest {
+    #[cfg(any(target_os = "macos", test))]
+    MotionTick,
     #[cfg(all(test, target_os = "macos"))]
     Pause(oneshot::Sender<thread::ThreadId>, Receiver<()>),
     Create(EmulationHandle, Edge, oneshot::Sender<Result<(), String>>),
@@ -150,6 +152,7 @@ impl EmulationService {
     async fn start(
         backend: Option<input_emulation::Backend>,
         linear_mouse_movement: bool,
+        #[cfg(target_os = "macos")] predict_mouse_movement: bool,
         #[cfg(target_os = "macos")] windows_russian_layout: bool,
         #[cfg(target_os = "macos")] event_tx: tokio_mpsc::Sender<NetworkEvent>,
     ) -> Result<Self, String> {
@@ -173,6 +176,7 @@ impl EmulationService {
             #[cfg(target_os = "macos")]
             let mut pointer = match macos_pointer::MacPointer::new(
                 linear_mouse_movement,
+                predict_mouse_movement,
                 backend == Some(input_emulation::Backend::MacOs),
             ) {
                 Ok(pointer) => pointer,
@@ -194,7 +198,7 @@ impl EmulationService {
 
             loop {
                 #[cfg(target_os = "macos")]
-                let next_request = request_rx.recv(pointer.can_pace());
+                let next_request = request_rx.recv_until(pointer.can_pace(), pointer.deadline());
                 #[cfg(not(target_os = "macos"))]
                 let next_request = request_rx.recv();
                 let request = tokio::select! {
@@ -227,6 +231,15 @@ impl EmulationService {
                 };
 
                 match request {
+                    #[cfg(any(target_os = "macos", test))]
+                    EmulationRequest::MotionTick =>
+                    {
+                        #[cfg(target_os = "macos")]
+                        if let Err(error) = pointer.tick() {
+                            diagnostics::count(Counter::EmulationErrors);
+                            log::error!("could not post a mouse prediction: {error}");
+                        }
+                    }
                     #[cfg(all(test, target_os = "macos"))]
                     EmulationRequest::Pause(entered, resume) => {
                         let _ = entered.send(thread::current().id());
@@ -263,20 +276,26 @@ impl EmulationService {
                         );
                         #[cfg(target_os = "macos")]
                         let result = match event {
-                            input_event::Event::Keyboard(key) => match keyboard.as_mut() {
-                                Some(keys) => (|| {
-                                    if !special.consume(event, special_keys::perform)?
-                                        && !(windows_russian_layout && russian.consume(event)?)
-                                    {
-                                        keys.consume(key)?;
-                                    }
-                                    Ok::<_, String>(true)
-                                })(),
-                                None => Ok(false),
-                            },
-                            input_event::Event::Pointer(_) => {
-                                pointer.consume(event, request_rx.path())
+                            input_event::Event::Keyboard(key) => {
+                                pointer.finish_prediction();
+                                match keyboard.as_mut() {
+                                    Some(keys) => (|| {
+                                        if !special.consume(event, special_keys::perform)?
+                                            && !(windows_russian_layout
+                                                && russian.consume(event)?)
+                                        {
+                                            keys.consume(key)?;
+                                        }
+                                        Ok::<_, String>(true)
+                                    })(),
+                                    None => Ok(false),
+                                }
                             }
+                            input_event::Event::Pointer(_) => pointer.consume(
+                                event,
+                                request_rx.path(),
+                                request_rx.last_arrival().unwrap_or(queued_at),
+                            ),
                         };
                         #[cfg(target_os = "macos")]
                         let (handled, mut failed) = match result {

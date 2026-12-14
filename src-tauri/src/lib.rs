@@ -78,6 +78,8 @@ pub(crate) struct SettingsRequest {
     windows_layout_switch: bool,
     #[serde(default = "enabled_by_default")]
     linear_mouse_movement: bool,
+    #[serde(default = "enabled_by_default")]
+    predict_mouse_movement: bool,
     #[serde(default)]
     mirror_media_keys: bool,
     #[serde(default)]

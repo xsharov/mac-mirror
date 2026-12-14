@@ -249,6 +249,10 @@
               </div>
               <label class="toggle-row" for="windowsLayoutSwitchInput"><span><strong>Windows layout switching</strong><small>Alt+Shift also switches macOS.</small></span><span class="switch"><input id="windowsLayoutSwitchInput" name="windowsLayoutSwitch" type="checkbox" checked><span></span></span></label>
               <label class="toggle-row" for="linearMouseMovementInput"><span><strong>Linear mouse movement</strong><small>No extra acceleration on Mac.</small></span><span class="switch"><input id="linearMouseMovementInput" name="linearMouseMovement" type="checkbox" checked><span></span></span></label>
+              <label class="toggle-row" id="predictMouseMovementSetting" for="predictMouseMovementInput" hidden>
+                <span><strong>Predict mouse movement</strong><small>Continue steady movement briefly after a 16 ms network pause. Requires linear movement and an updated Windows app.</small></span>
+                <span class="switch"><input id="predictMouseMovementInput" name="predictMouseMovement" type="checkbox" checked><span></span></span>
+              </label>
               <label class="toggle-row" id="windowsTextShortcutsSetting" for="windowsTextShortcutsInput" hidden>
                 <span><strong>Windows text shortcuts</strong><small>Use Ctrl+A, X and Z as Command shortcuts. Ctrl+arrows moves by word or paragraph. Hold Shift to select. Copy and paste keep their own settings.</small></span>
                 <span class="switch"><input id="windowsTextShortcutsInput" name="windowsTextShortcuts" type="checkbox"><span></span></span>

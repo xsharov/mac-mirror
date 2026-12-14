@@ -20,6 +20,8 @@ mod mac_udp;
 #[cfg(target_os = "macos")]
 mod macos_pointer;
 #[cfg(any(target_os = "macos", test))]
+mod motion_prediction;
+#[cfg(any(target_os = "macos", test))]
 mod motion_queue;
 mod motion_timing;
 #[cfg(any(windows, target_os = "macos", test))]
@@ -326,6 +328,7 @@ struct ControlState {
     transfer_id: TransferId,
     requested_at: tokio::time::Instant,
     acknowledged: bool,
+    motion_idle_at: Option<tokio::time::Instant>,
     pressed_keys: HashSet<u32>,
     pending_inputs: Vec<protocol::InputEvent>,
 }

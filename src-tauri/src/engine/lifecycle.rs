@@ -66,6 +66,7 @@ impl Engine {
             "engine.ready",
             serde_json::json!({
                 "linear_mouse_movement":engine.settings.linear_mouse_movement,
+                "predict_mouse_movement":engine.settings.predict_mouse_movement,
                 "clipboard_enabled":engine.settings.clipboard_enabled,
                 "capture_ready":engine.capture.is_some(), "emulation_ready":engine.emulation.is_some(),
             }),
@@ -129,6 +130,8 @@ impl Engine {
             match EmulationService::start(
                 platform_emulation_backend(),
                 self.settings.linear_mouse_movement,
+                #[cfg(target_os = "macos")]
+                self.settings.predict_mouse_movement,
                 #[cfg(target_os = "macos")]
                 self.settings.windows_russian_layout,
                 #[cfg(target_os = "macos")]
@@ -227,7 +230,16 @@ impl Engine {
         let mut platform_retry = interval(PLATFORM_RETRY_INTERVAL);
         platform_retry.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
+            let idle = self
+                .control
+                .as_ref()
+                .and_then(|control| control.motion_idle_at);
             tokio::select! {
+                _ = motion_timing::wait_until(idle), if idle.is_some() => {
+                    if let Some(control) = self.control.as_ref() {
+                        self.send_input(control.active_peer, control.transfer_id, motion_timing::MOTION_IDLE);
+                    }
+                }
                 event = self.event_rx.recv() => {
                     let _span = Span::new(Timing::EngineNetwork);
                     if let Some(event) = event { self.handle_network(event).await; }

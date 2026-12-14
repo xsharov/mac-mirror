@@ -455,6 +455,16 @@ function fixture(role, phase) {
       check(find("#windowsKeyboardSettings").hidden === (role !== "receiver"), "Windows shortcuts on the wrong platform");
       check(find("#windowsTextShortcutsSetting").hidden === (role !== "sender"), "Text shortcuts on the wrong platform");
       check(find("#windowsRussianLayoutSetting").hidden === (role !== "sender"), "Russian PC layout on the wrong platform");
+      check(find("#predictMouseMovementSetting").hidden === (role !== "sender"), "Mouse prediction on the wrong platform");
+      if (role === "sender") {
+        const prediction = find("#predictMouseMovementInput");
+        check(prediction.checked && !prediction.disabled, "Mouse prediction should default on");
+        await click('label[for="linearMouseMovementInput"]');
+        check(prediction.disabled, "Prediction should require linear movement");
+        await click('label[for="linearMouseMovementInput"]');
+        await click('label[for="predictMouseMovementInput"]');
+        check(!prediction.checked, "Cannot disable mouse prediction");
+      }
       const option = role === "receiver" ? "mirrorMediaKeys" : "windowsTextShortcuts";
       const input = find("#" + option + "Input");
       const initiallyEnabled = innerWidth >= 1000;
@@ -477,6 +487,7 @@ function fixture(role, phase) {
       const saved = calls.find(({name}) => name === "update_settings")?.args.request;
       check(saved?.[option] === !initiallyEnabled, "Setting was not saved " + option);
       check(saved?.linearMouseMovement && saved?.clipboardEnabled, "Other input preferences changed");
+      check(saved?.predictMouseMovement === (role !== "sender"), "Prediction preference was not saved");
       check(!("universalControl" in saved), "Stored a macOS system preference in the app config");
       check(input.checked !== initiallyEnabled, "Snapshot reset the saved " + option);
       if (role === "sender") {

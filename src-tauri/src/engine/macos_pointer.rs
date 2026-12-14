@@ -14,13 +14,19 @@ use core_graphics::{
 use foreign_types::ForeignType;
 use input_event::{BTN_BACK, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Event, PointerEvent};
 
-use super::pointer_motion::{Bounds, Point, PointerMotion, click_count};
+use super::{
+    motion_prediction::{Prediction, Step},
+    pointer_motion::{Bounds, Point, PointerMotion, click_count, tap_deltas},
+};
 use crate::model::Edge;
 
 pub(super) struct MacPointer {
     source: CGEventSource,
     linear: bool,
     motion: PointerMotion,
+    prediction: Prediction,
+    predict: bool,
+    has_idle_signal: bool,
     displays: Vec<Bounds>,
     buttons: BTreeMap<u32, i64>,
     event_number: i64,
@@ -32,7 +38,7 @@ pub(super) struct MacPointer {
 }
 
 impl MacPointer {
-    pub(super) fn new(linear: bool, wake_display: bool) -> Result<Self, String> {
+    pub(super) fn new(linear: bool, predict: bool, wake_display: bool) -> Result<Self, String> {
         let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
             .map_err(|_| "could not create the mouse event source".to_owned())?;
         unsafe {
@@ -45,6 +51,9 @@ impl MacPointer {
             source,
             linear,
             motion: PointerMotion::default(),
+            prediction: Prediction::default(),
+            predict,
+            has_idle_signal: false,
             displays: display_bounds(),
             buttons: BTreeMap::new(),
             event_number: 1,
@@ -57,6 +66,8 @@ impl MacPointer {
     }
 
     pub(super) fn enter(&mut self, edge: Edge) {
+        self.finish_prediction();
+        self.has_idle_signal = false;
         self.declare_activity();
         self.last_event = Instant::now();
         self.last_post = None;
@@ -89,12 +100,17 @@ impl MacPointer {
 
     fn refresh_displays(&mut self) {
         let _span = super::Span::new(super::Timing::DisplayRefresh);
-        self.motion
-            .refresh_displays(&mut self.displays, display_bounds());
+        let updated = display_bounds();
+        if !updated.is_empty() && updated != self.displays {
+            self.prediction = Prediction::default();
+        }
+        self.motion.refresh_displays(&mut self.displays, updated);
         self.last_displays = Instant::now();
     }
 
     pub(super) fn release(&mut self) {
+        self.finish_prediction();
+        self.has_idle_signal = false;
         for button in self.buttons.keys().copied().collect::<Vec<_>>() {
             let _ = self.consume(
                 Event::Pointer(PointerEvent::Button {
@@ -103,6 +119,7 @@ impl MacPointer {
                     state: 0,
                 }),
                 &[],
+                Instant::now(),
             );
         }
         self.motion = PointerMotion::default();
@@ -110,13 +127,100 @@ impl MacPointer {
         self.previous_click = None;
     }
 
-    pub(super) fn consume(&mut self, event: Event, path: &[(f64, f64)]) -> Result<bool, String> {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.prediction.deadline()
+    }
+
+    pub(super) fn tick(&mut self) -> Result<(), String> {
+        if !self.can_pace() {
+            self.finish_prediction();
+            return Ok(());
+        }
+        if self.last_displays.elapsed() >= Duration::from_millis(250) {
+            self.refresh_displays();
+        }
+        let correcting = self.prediction.correcting();
+        if let Some(step) = self.prediction.tick(Instant::now(), &self.displays) {
+            self.post_step(step, correcting, None)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_prediction(&mut self) {
+        if let Some(step) = self.prediction.finish()
+            && let Err(error) = self.post_step(step, true, None)
+        {
+            crate::diagnostics::count(super::Counter::EmulationErrors);
+            log::error!("could not restore the confirmed mouse position: {error}");
+        }
+    }
+
+    fn post_step(
+        &mut self,
+        step: Step,
+        correcting: bool,
+        source_time: Option<u32>,
+    ) -> Result<(), String> {
+        if step.dx == 0.0 && step.dy == 0.0 {
+            if let (Some(time), Some((previous, _))) = (source_time, &mut self.last_post) {
+                *previous = time;
+            }
+            return Ok(());
+        }
+        let observed = CGEvent::new(self.source.clone())
+            .map_err(|_| "could not read the current mouse state".to_owned())?;
+        let (dx, dy) = tap_deltas(step.point, step.dx, step.dy, &self.displays);
+        let event = CGEvent::new_mouse_event(
+            self.source.clone(),
+            CGEventType::MouseMoved,
+            CGPoint::new(step.point.x, step.point.y),
+            CGMouseButton::Left,
+        )
+        .map_err(|_| "could not create a predicted mouse event".to_owned())?;
+        event.set_flags(observed.get_flags());
+        event.set_double_value_field(EventField::MOUSE_EVENT_DELTA_X, dx);
+        event.set_double_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy);
+        {
+            let _span = super::Span::new(super::Timing::PointerPost);
+            event.post(CGEventTapLocation::Session);
+        }
+        crate::diagnostics::count(if correcting {
+            super::Counter::MotionCorrected
+        } else {
+            super::Counter::MotionPredicted
+        });
+        if let Some(time) = source_time.or_else(|| self.last_post.map(|(time, _)| time)) {
+            self.record_post(time);
+        }
+        Ok(())
+    }
+
+    pub(super) fn consume(
+        &mut self,
+        event: Event,
+        path: &[(f64, f64)],
+        arrival: Instant,
+    ) -> Result<bool, String> {
+        match event {
+            Event::Pointer(PointerEvent::Motion {
+                time: 0,
+                dx: 0.0,
+                dy: 0.0,
+            }) => {
+                self.has_idle_signal = true;
+                self.prediction.idle(Instant::now());
+                return Ok(true);
+            }
+            Event::Pointer(PointerEvent::Motion { time, .. }) if time != 0 && self.can_pace() => {}
+            _ => self.finish_prediction(),
+        }
         let Event::Pointer(pointer @ (PointerEvent::Motion { .. } | PointerEvent::Button { .. })) =
             event
         else {
             return Ok(false);
         };
         if self.last_event.elapsed() > Duration::from_millis(250) {
+            self.prediction = Prediction::default();
             if self.buttons.is_empty() {
                 self.motion.reset();
             }
@@ -142,7 +246,7 @@ impl MacPointer {
             y: location.y,
         };
         let (point, kind, button, number, clicks, dx, dy) = match pointer {
-            PointerEvent::Motion { dx, dy, .. } => {
+            PointerEvent::Motion { time, dx, dy } => {
                 let point = if path.len() > 1 {
                     self.motion.advance_path(sampled, path, &self.displays)
                 } else {
@@ -150,10 +254,26 @@ impl MacPointer {
                         .advance(sampled, dx, dy, self.linear, &self.displays)
                 };
                 let Some(point) = point else {
+                    self.finish_prediction();
                     return Ok(true);
                 };
+                if self.can_pace()
+                    && self.predict
+                    && self.has_idle_signal
+                    && time != 0
+                    && let Some(step) = self.prediction.receive(
+                        point,
+                        time,
+                        arrival,
+                        Instant::now(),
+                        &self.displays,
+                    )
+                {
+                    self.post_step(step, true, Some(time))?;
+                    return Ok(true);
+                }
                 let (dx, dy) = if self.can_pace() {
-                    super::pointer_motion::tap_deltas(point, dx, dy, &self.displays)
+                    tap_deltas(point, dx, dy, &self.displays)
                 } else {
                     (dx, dy)
                 };
@@ -255,18 +375,22 @@ impl MacPointer {
             });
         }
         if let PointerEvent::Motion { time, .. } = pointer {
-            let now = Instant::now();
-            crate::diagnostics::count(super::Counter::MotionPosts);
-            if let Some((previous, at)) = self.last_post.replace((time, now))
-                && super::motion_timing::source_interval(previous, time).is_some()
-                && now.duration_since(at) < Duration::from_millis(250)
-            {
-                crate::diagnostics::elapsed(super::Timing::MotionPostGap, now.duration_since(at));
-            }
+            self.record_post(time);
         } else {
             self.last_post = None;
         }
         Ok(true)
+    }
+
+    fn record_post(&mut self, time: u32) {
+        let now = Instant::now();
+        crate::diagnostics::count(super::Counter::MotionPosts);
+        if let Some((previous, at)) = self.last_post.replace((time, now))
+            && super::motion_timing::source_interval(previous, time).is_some()
+            && now.duration_since(at) < Duration::from_millis(250)
+        {
+            crate::diagnostics::elapsed(super::Timing::MotionPostGap, now.duration_since(at));
+        }
     }
 }
 

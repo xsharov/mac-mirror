@@ -38,6 +38,10 @@ metrics!(Counter,
     MotionCoalesced => "motionCoalesced",
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MotionPosts => "motionPosts",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MotionPredicted => "motionPredicted",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MotionCorrected => "motionCorrected",
     UdpSendErrors => "udpSendErrors", EventsDropped => "diagnosticEventsDropped",
 );
 metrics!(Timing,

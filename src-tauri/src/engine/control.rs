@@ -65,6 +65,7 @@ impl Engine {
             transfer_id,
             requested_at: tokio::time::Instant::now(),
             acknowledged: false,
+            motion_idle_at: None,
             pressed_keys: HashSet::new(),
             pending_inputs: Vec::new(),
         });

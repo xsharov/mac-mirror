@@ -31,6 +31,7 @@
     pasteShortcutInput: byId("pasteShortcutInput"),
     windowsLayoutSwitchInput: byId("windowsLayoutSwitchInput"),
     linearMouseMovementInput: byId("linearMouseMovementInput"),
+    predictMouseMovementInput: byId("predictMouseMovementInput"),
     mirrorMediaKeysInput: byId("mirrorMediaKeysInput"),
     windowsTextShortcutsInput: byId("windowsTextShortcutsInput"),
     windowsRussianLayoutInput: byId("windowsRussianLayoutInput"),
@@ -88,6 +89,10 @@
   };
   byId("windowsKeyboardSettings").hidden = !/^win/i.test(navigator.platform);
   const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+  byId("predictMouseMovementSetting").hidden = !isMac;
+  elements.linearMouseMovementInput.addEventListener("change", () => {
+    elements.predictMouseMovementInput.disabled = !elements.linearMouseMovementInput.checked;
+  });
   byId("windowsTextShortcutsSetting").hidden = !isMac;
   byId("windowsRussianLayoutSetting").hidden = !isMac;
   const defaultShortcutModifier = isMac ? "meta" : "control";
@@ -166,6 +171,7 @@
         },
         windowsLayoutSwitch: value(settings, "windowsLayoutSwitch", "windows_layout_switch") !== false,
         linearMouseMovement: value(settings, "linearMouseMovement", "linear_mouse_movement") !== false,
+        predictMouseMovement: value(settings, "predictMouseMovement", "predict_mouse_movement") !== false,
         mirrorMediaKeys: value(settings, "mirrorMediaKeys", "mirror_media_keys") === true,
         windowsTextShortcuts: value(settings, "windowsTextShortcuts", "windows_text_shortcuts") === true,
         windowsRussianLayout: value(settings, "windowsRussianLayout", "windows_russian_layout") === true
@@ -324,6 +330,8 @@
     elements.pasteShortcutInput.value = settings.clipboardShortcuts.paste;
     elements.windowsLayoutSwitchInput.checked = settings.windowsLayoutSwitch;
     elements.linearMouseMovementInput.checked = settings.linearMouseMovement;
+    elements.predictMouseMovementInput.checked = settings.predictMouseMovement;
+    elements.predictMouseMovementInput.disabled = !settings.linearMouseMovement;
     elements.mirrorMediaKeysInput.checked = settings.mirrorMediaKeys;
     elements.windowsTextShortcutsInput.checked = settings.windowsTextShortcuts;
     elements.windowsRussianLayoutInput.checked = settings.windowsRussianLayout;
@@ -441,6 +449,7 @@
       },
       windowsLayoutSwitch: elements.windowsLayoutSwitchInput.checked,
       linearMouseMovement: elements.linearMouseMovementInput.checked,
+      predictMouseMovement: elements.predictMouseMovementInput.checked,
       mirrorMediaKeys: elements.mirrorMediaKeysInput.checked,
       windowsTextShortcuts: elements.windowsTextShortcutsInput.checked,
       windowsRussianLayout: elements.windowsRussianLayoutInput.checked

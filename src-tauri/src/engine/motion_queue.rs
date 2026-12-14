@@ -29,6 +29,7 @@ pub(super) struct MotionQueue {
     moves: VecDeque<Move>,
     pending: Option<EmulationRequest>,
     last_post: Option<Instant>,
+    last_arrival: Option<Instant>,
     path: Vec<(f64, f64)>,
 }
 
@@ -40,6 +41,7 @@ impl MotionQueue {
             moves: VecDeque::with_capacity(MAX_PENDING),
             pending: None,
             last_post: None,
+            last_arrival: None,
             path: Vec::with_capacity(MAX_BATCH),
         }
     }
@@ -48,14 +50,20 @@ impl MotionQueue {
         &self.path
     }
 
+    pub(super) fn last_arrival(&self) -> Option<Instant> {
+        self.last_arrival
+    }
+
     fn reset(&mut self) {
         self.clock = MotionClock::default();
         self.last_post = None;
+        self.last_arrival = None;
     }
 
     fn stage(&mut self, request: EmulationRequest) {
         if let EmulationRequest::Consume(Event::Pointer(Motion { time, dx, dy }), handle, queued_at) =
             request
+            && !(time == 0 && dx == 0.0 && dy == 0.0)
             && self.moves.back().is_none_or(|last| last.handle == handle)
         {
             let due = self.clock.schedule(time, queued_at);
@@ -76,7 +84,16 @@ impl MotionQueue {
         }
     }
 
-    pub(super) async fn recv(&mut self, pace: bool) -> Option<EmulationRequest> {
+    #[cfg(test)]
+    async fn recv(&mut self, pace: bool) -> Option<EmulationRequest> {
+        self.recv_until(pace, None).await
+    }
+
+    pub(super) async fn recv_until(
+        &mut self,
+        pace: bool,
+        tick: Option<Instant>,
+    ) -> Option<EmulationRequest> {
         self.path.clear();
         loop {
             if self.moves.is_empty() {
@@ -84,7 +101,15 @@ impl MotionQueue {
                     self.reset();
                     return Some(request);
                 }
-                let request = self.rx.recv().await?;
+                let request = if pace && let Some(at) = tick {
+                    tokio::select! {
+                        biased;
+                        event = self.rx.recv() => event?,
+                        _ = tokio::time::sleep_until(at.into()) => return Some(EmulationRequest::MotionTick),
+                    }
+                } else {
+                    self.rx.recv().await?
+                };
                 if !pace {
                     self.reset();
                     return Some(request);
@@ -145,6 +170,7 @@ impl MotionQueue {
             queued_at,
             ..
         } = self.moves.pop_front()?;
+        self.last_arrival = Some(queued_at);
         self.path.push((dx, dy));
         while self.path.len() < MAX_BATCH
             && let Some(next) = self.moves.front()
@@ -155,6 +181,7 @@ impl MotionQueue {
             time = next.time;
             dx += next.dx;
             dy += next.dy;
+            self.last_arrival = Some(next.queued_at);
             self.path.push((next.dx, next.dy));
             self.moves.pop_front();
             diagnostics::pending(Gauge::Emulation, -1);
@@ -218,6 +245,35 @@ mod tests {
 
     fn now() -> Instant {
         tokio::time::Instant::now().into_std()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_prediction_tick_requires_an_empty_queue_and_paced_motion() {
+        let (tx, rx) = tokio_mpsc::unbounded_channel();
+        let mut queue = MotionQueue::new(rx);
+        let at = now() + Duration::from_millis(16);
+        assert!(matches!(
+            queue.recv_until(true, Some(at)).await,
+            Some(EmulationRequest::MotionTick)
+        ));
+        assert_eq!(now(), at);
+        let idle = motion(0, 0., 0.);
+        tx.send(queued(motion(40, 2., 0.), 1)).unwrap();
+        tx.send(queued(idle, 1)).unwrap();
+        assert!(
+            matches!(queue.recv_until(true, Some(at)).await, Some(EmulationRequest::Consume(event, 1, _)) if event == motion(40, 2., 0.))
+        );
+        assert_eq!(queue.path(), &[(2., 0.)]);
+        assert_eq!(queue.last_arrival(), Some(at));
+        assert!(
+            matches!(queue.recv_until(true, Some(at)).await, Some(EmulationRequest::Consume(event, 1, _)) if event == idle)
+        );
+        assert!(queue.path().is_empty());
+        assert!(queue.last_arrival().is_none());
+        let mut dragging = Box::pin(queue.recv_until(false, Some(at)));
+        assert!(futures::poll!(&mut dragging).is_pending());
+        drop(tx);
+        assert!(dragging.await.is_none());
     }
 
     #[tokio::test(start_paused = true)]

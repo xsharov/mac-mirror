@@ -233,6 +233,8 @@ impl Engine {
                     if let Some((transfer_id, pending_inputs)) = acknowledged {
                         self.set_peer_status(peer_id, PeerStatus::SendingInput, None);
                         self.switch_monitor(peer_id, false);
+                        #[cfg(windows)]
+                        self.send_input(peer_id, transfer_id, motion_timing::MOTION_IDLE);
                         for event in pending_inputs {
                             self.send_input(peer_id, transfer_id, event);
                         }
@@ -511,6 +513,13 @@ impl Engine {
     }
 
     fn send_input(&mut self, id: DeviceId, transfer_id: TransferId, event: protocol::InputEvent) {
+        if cfg!(windows)
+            && let Some(control) = self.control.as_mut()
+            && control.active_peer == id
+            && control.transfer_id == transfer_id
+        {
+            control.motion_idle_at = motion_timing::idle_deadline(event);
+        }
         if let protocol::InputEvent::Keyboard(protocol::KeyboardEvent::Key { key, state, .. }) =
             event
             && let Some(control) = self.control.as_mut()

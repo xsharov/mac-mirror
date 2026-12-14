@@ -41,6 +41,7 @@ async fn failed_saves_keep_the_running_configuration_intact() {
                 clipboard_shortcuts: ClipboardShortcuts::default(),
                 windows_layout_switch: false,
                 linear_mouse_movement: false,
+                predict_mouse_movement: false,
                 mirror_media_keys: true,
                 windows_text_shortcuts: true,
                 windows_russian_layout: true,
@@ -63,10 +64,12 @@ async fn keyboard_settings_flow_from_the_ui_to_the_engine_and_disk() {
         let request = serde_json::from_value(payload.clone()).unwrap();
         engine.update_settings(request).await.unwrap();
         assert_eq!(engine.snapshot.settings.mirror_media_keys, enabled);
+        assert_eq!(engine.snapshot.settings.predict_mouse_movement, !enabled);
         assert_eq!(engine.snapshot.settings.windows_text_shortcuts, enabled);
         assert_eq!(engine.snapshot.settings.windows_russian_layout, enabled);
         assert_eq!(engine.store.load().unwrap(), engine.snapshot.settings);
         payload["mirrorMediaKeys"] = serde_json::json!(!enabled);
+        payload["predictMouseMovement"] = serde_json::json!(enabled);
         payload["windowsTextShortcuts"] = serde_json::json!(!enabled);
         payload["windowsRussianLayout"] = serde_json::json!(!enabled);
     }
@@ -433,10 +436,15 @@ async fn udp_reception_keeps_running_while_mac_emulation_is_blocked() {
             let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let (tx, mut rx) = tokio_mpsc::channel(64);
             let task = spawn_udp_receiver(receiver, tx.clone());
-            let service =
-                EmulationService::start(Some(input_emulation::Backend::Dummy), true, false, tx)
-                    .await
-                    .unwrap();
+            let service = EmulationService::start(
+                Some(input_emulation::Backend::Dummy),
+                true,
+                true,
+                false,
+                tx,
+            )
+            .await
+            .unwrap();
             let (entered, paused) = oneshot::channel();
             let (resume, wait) = mpsc::channel();
             service
@@ -491,6 +499,7 @@ async fn mac_pointer_returns_to_windows_without_a_native_capture_event() {
             engine.emulation = Some(
                 EmulationService::start(
                     Some(input_emulation::Backend::Dummy),
+                    true,
                     true,
                     false,
                     engine.event_tx.clone(),
@@ -600,6 +609,65 @@ async fn manual_release_ends_an_incoming_session_and_notifies_the_sender() {
                     transfer_id: 42
                 })
             );
+        })
+        .await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_advertises_idle_support_on_ack_and_cancels_the_stop_timer_on_click() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let mut engine = test_engine(directory.path(), vec![]);
+            let id = DeviceId::new();
+            engine.settings.approve(id);
+            let (_client, hello) = inbound(id, 4242).await;
+            engine.handle_network(hello).await;
+            let session_id = engine.connections[&id].session_id;
+            let (sender, mut packets) = tokio_mpsc::unbounded_channel();
+            engine.udp_sender = Some(sender);
+            engine.begin_control(id).await.unwrap();
+            let transfer_id = engine.control.as_ref().unwrap().transfer_id;
+            assert!(packets.is_empty());
+            engine
+                .handle_wire(
+                    id,
+                    WireMessage::Ack {
+                        session_id,
+                        transfer_id,
+                    },
+                )
+                .await;
+            let initial = packets.try_recv().unwrap().value.1;
+            let packet = protocol::decode_datagram(initial.as_ref()).unwrap();
+            assert_eq!(packet.event, motion_timing::MOTION_IDLE);
+            assert_eq!(
+                (packet.session_id, packet.transfer_id),
+                (session_id, transfer_id)
+            );
+            let motion = protocol::InputEvent::Pointer(protocol::PointerEvent::Motion {
+                time: 12,
+                dx: 4.,
+                dy: -1.,
+            });
+            engine.send_input(id, transfer_id, motion);
+            assert!(engine.control.as_ref().unwrap().motion_idle_at.is_some());
+            let packet = packets.try_recv().unwrap().value.1;
+            assert_eq!(protocol::decode_datagram(&packet).unwrap().event, motion);
+            engine.send_input(
+                id,
+                transfer_id,
+                protocol::InputEvent::Pointer(protocol::PointerEvent::Button {
+                    time: 0,
+                    button: input_event::BTN_LEFT,
+                    state: 1,
+                }),
+            );
+            assert!(engine.control.as_ref().unwrap().motion_idle_at.is_none());
+            assert!(packets.is_empty());
+            engine.release_input().await;
+            assert!(engine.control.is_none());
         })
         .await;
 }

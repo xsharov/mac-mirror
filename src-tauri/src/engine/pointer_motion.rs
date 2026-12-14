@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::model::Edge;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Point {
     pub x: f64,
     pub y: f64,

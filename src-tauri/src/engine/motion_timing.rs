@@ -8,6 +8,30 @@ use super::{
 #[cfg(any(windows, test))]
 use super::protocol::KeyboardEvent;
 
+pub(super) const MOTION_IDLE: InputEvent = InputEvent::Pointer(PointerEvent::Motion {
+    time: 0,
+    dx: 0.0,
+    dy: 0.0,
+});
+
+pub(super) fn idle_deadline(event: InputEvent) -> Option<tokio::time::Instant> {
+    match event {
+        InputEvent::Pointer(PointerEvent::Motion { time, dx, dy })
+            if time != 0 && (dx != 0.0 || dy != 0.0) =>
+        {
+            Some(tokio::time::Instant::now() + Duration::from_millis(9))
+        }
+        _ => None,
+    }
+}
+
+pub(super) async fn wait_until(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn stamp(mut event: InputEvent, elapsed: Duration) -> InputEvent {
     if let InputEvent::Pointer(PointerEvent::Motion { time, .. })
@@ -168,6 +192,30 @@ mod tests {
             dx: 1.0,
             dy: -2.0,
         })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_deadline_tracks_only_stamped_motion_and_never_rearms_itself() {
+        let start = tokio::time::Instant::now();
+        let first = idle_deadline(motion(1)).unwrap();
+        tokio::time::advance(Duration::from_millis(3)).await;
+        let next = idle_deadline(motion(4)).unwrap();
+        assert!(next > first);
+        wait_until(Some(next)).await;
+        assert_eq!(
+            tokio::time::Instant::now() - start,
+            Duration::from_millis(12)
+        );
+        assert_eq!(idle_deadline(MOTION_IDLE), None);
+        assert_eq!(idle_deadline(motion(0)), None);
+        assert_eq!(
+            idle_deadline(InputEvent::Pointer(PointerEvent::Button {
+                time: 4,
+                button: 1,
+                state: 1
+            })),
+            None
+        );
     }
 
     #[test]
