@@ -120,6 +120,10 @@ pub enum WireMessage {
         session_id: SessionId,
         command: PlaybackKey,
     },
+    BluetoothReady {
+        session_id: SessionId,
+        nonce: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

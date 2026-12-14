@@ -48,6 +48,21 @@ On the receiving Mac, compare two similar runs with **Linear mouse movement** on
 
 Windows sends a zero-displacement, zero-timestamp motion datagram after handoff acknowledgement and once after 9 ms without further input. These signals count as UDP traffic and interrupt the sequence of measured motion intervals. A receiving Mac waits for at least one such signal per handoff before predicting. A missing stop signal can cause temporary overshoot. Prediction never changes the confirmed position, which is computed from received deltas. It cannot reconstruct a lost datagram.
 
+### Checking Bluetooth LE
+
+Enable **Bluetooth LE mouse** on both machines with a single local connection. The `bluetooth.state` event shows the local state. Windows advertises a session-specific service and waits for a subscription. Mac scans for that service and verifies a challenge, then confirms it over the existing control connection. Windows sends no movement until that confirmation arrives.
+
+Compare these per-second counters during the same handoff.
+
+| Counter | Meaning |
+| --- | --- |
+| `bluetoothSent` | Windows completed a GATT motion notification. Pending samples are replaced by the latest cumulative displacement. |
+| `bluetoothReceived` | The Mac validated a motion notification for the current peer, session and handoff. Some of these arrive after UDP. |
+| `bluetoothApplied` | Bluetooth supplied a movement or idle marker to the Mac input queue. |
+| `bluetoothCovered` | The Mac skipped a UDP motion already covered by Bluetooth. This is not a packet loss count. |
+
+Use the local connection only on a trusted network. Bluetooth frames use authenticated encryption with key material derived from the two device IDs and session ID exchanged on the existing unencrypted LAN connection. This does not protect against a party observing or modifying the LAN session. The Bluetooth channel carries no key presses, buttons, clipboard data or audio.
+
 ## Loss of control
 
 `network.disconnected` records a lost session, the failure category and the time since the last control frame. Look for `network.connect_failed` (TCP error and OS code where available), `network.handshake_failed` (TCP opened but approval failed) and `network.connected` (session installed). A refused connection can indicate the other application stopped. Compare its session history and OS crash reports before restarting it.

@@ -12,6 +12,7 @@ fn make_connection(
     let (control_tx, control_rx) = tokio_mpsc::channel(CONTROL_QUEUE);
     let tasks = spawn_connection_tasks(key_id, session_id, reader, writer, control_rx, event_tx);
     Connection {
+        bluetooth: None,
         key_id,
         remote_device_id: hello.device_id,
         remote_device_name: hello.device_name,

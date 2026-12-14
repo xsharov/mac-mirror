@@ -11,6 +11,7 @@ use std::{
 
 use futures::StreamExt;
 mod admission;
+mod bluetooth;
 #[cfg(target_os = "macos")]
 mod mac_activity;
 #[cfg(any(target_os = "macos", test))]
@@ -88,6 +89,7 @@ pub struct EngineSnapshot {
     pub local_addresses: Vec<String>,
     pub capture_ready: bool,
     pub emulation_ready: bool,
+    pub bluetooth_mouse_status: &'static str,
     pub active_peer: Option<DeviceId>,
     pub controlled_by: Option<DeviceId>,
     pub transfers: Vec<FileTransferSnapshot>,
@@ -110,6 +112,7 @@ impl EngineSnapshot {
             local_addresses: local_addresses(),
             capture_ready: false,
             emulation_ready: false,
+            bluetooth_mouse_status: "off",
             active_peer: None,
             controlled_by: None,
             transfers: Vec::new(),
@@ -232,6 +235,7 @@ fn engine_thread(
 }
 
 struct Connection {
+    bluetooth: Option<bluetooth::Link>,
     key_id: DeviceId,
     remote_device_id: DeviceId,
     remote_device_name: String,
@@ -273,6 +277,8 @@ enum NetworkEvent {
     LocalMediaKey(protocol::PlaybackKey),
     Disconnected(DeviceId, SessionId, String),
     Input(SocketAddr, InputDatagram, motion_timing::Arrival),
+    #[cfg(target_os = "macos")]
+    BluetoothMotion(DeviceId, SessionId, bluetooth::Packet),
     #[cfg(any(target_os = "macos", test))]
     ReturnEdge(EmulationHandle),
     InboundTransfer {
@@ -329,6 +335,8 @@ struct ControlState {
     requested_at: tokio::time::Instant,
     acknowledged: bool,
     motion_idle_at: Option<tokio::time::Instant>,
+    #[cfg(windows)]
+    bluetooth_total: bluetooth::Total,
     pressed_keys: HashSet<u32>,
     pending_inputs: Vec<protocol::InputEvent>,
 }
@@ -341,6 +349,8 @@ struct ReceivingState {
     return_handle: CaptureHandle,
     last_reliable_sequence: Option<u64>,
     udp_timing: motion_timing::UdpTiming,
+    #[cfg(target_os = "macos")]
+    bluetooth_motion: bluetooth::Receiver,
     key_timing: motion_timing::KeyTiming,
     pressed_buttons: HashSet<u32>,
     layout_switch: LayoutSwitchState,

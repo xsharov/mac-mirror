@@ -42,6 +42,14 @@ metrics!(Counter,
     MotionPredicted => "motionPredicted",
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MotionCorrected => "motionCorrected",
+    #[cfg_attr(not(windows), allow(dead_code))]
+    BluetoothSent => "bluetoothSent",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    BluetoothReceived => "bluetoothReceived",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    BluetoothApplied => "bluetoothApplied",
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    BluetoothCovered => "bluetoothCovered",
     UdpSendErrors => "udpSendErrors", EventsDropped => "diagnosticEventsDropped",
 );
 metrics!(Timing,

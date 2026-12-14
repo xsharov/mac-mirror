@@ -62,6 +62,10 @@ function fixture(role, phase) {
   if (role === "receiver" && innerWidth >= 1000) snapshot.settings.mirrorMediaKeys = true;
   if (role === "sender" && innerWidth >= 1000) snapshot.settings.windowsTextShortcuts = true;
   if (role === "sender" && innerWidth < 1000) snapshot.settings.windowsRussianLayout = true;
+  if (innerWidth >= 1000) {
+    snapshot.settings.bluetoothMouse = true;
+    snapshot.bluetoothMouseStatus = "connected";
+  }
   window.addEventListener("error", (e) => issues.push(e.message));
   window.addEventListener("unhandledrejection", (e) => issues.push(String(e.reason)));
   window.__TAURI__ = { core: { invoke: async (name, args) => {
@@ -456,6 +460,9 @@ function fixture(role, phase) {
       check(find("#windowsTextShortcutsSetting").hidden === (role !== "sender"), "Text shortcuts on the wrong platform");
       check(find("#windowsRussianLayoutSetting").hidden === (role !== "sender"), "Russian PC layout on the wrong platform");
       check(find("#predictMouseMovementSetting").hidden === (role !== "sender"), "Mouse prediction on the wrong platform");
+      check(find("#bluetoothMouseInput").checked === (innerWidth >= 1000), "Bluetooth preference changed");
+      check(find("#bluetoothMouseStatus").textContent.includes("Bluetooth connected") === (innerWidth >= 1000), "Incorrect Bluetooth status");
+      await click('label[for="bluetoothMouseInput"]');
       if (role === "sender") {
         const prediction = find("#predictMouseMovementInput");
         check(prediction.checked && !prediction.disabled, "Mouse prediction should default on");
@@ -488,6 +495,7 @@ function fixture(role, phase) {
       check(saved?.[option] === !initiallyEnabled, "Setting was not saved " + option);
       check(saved?.linearMouseMovement && saved?.clipboardEnabled, "Other input preferences changed");
       check(saved?.predictMouseMovement === (role !== "sender"), "Prediction preference was not saved");
+      check(saved?.bluetoothMouse === (innerWidth < 1000), "Bluetooth preference was not saved");
       check(!("universalControl" in saved), "Stored a macOS system preference in the app config");
       check(input.checked !== initiallyEnabled, "Snapshot reset the saved " + option);
       if (role === "sender") {
@@ -510,7 +518,7 @@ function fixture(role, phase) {
     } catch (error) {
       issues.push(error.message);
     } finally {
-      document.title = "result-" + btoa(JSON.stringify({ width: innerWidth, height: innerHeight, issues }));
+      parent.postMessage({ width: innerWidth, height: innerHeight, issues }, "*");
     }
   }, 50));
 }
@@ -535,12 +543,22 @@ for (const [width, height, role, phases = [""]] of [
       cpSync(new URL("../ui/", import.meta.url), ui, { recursive: true });
       const page = join(ui, "index.html");
       const html = readFileSync(page, "utf8");
-      function run(w, h) {
+      const harness = join(ui, "viewport.html");
+      writeFileSync(harness, `<!doctype html><meta charset="utf-8"><title>pending</title>
+        <script>
+          addEventListener("message", event => {
+            if (event.source === document.querySelector("iframe").contentWindow && Array.isArray(event.data?.issues)) {
+              document.title = "result-" + btoa(JSON.stringify(event.data));
+            }
+          });
+        </script>
+        <iframe width="${width}" height="${height}" style="border:0" src="index.html"></iframe>`);
+      function run() {
         const result = spawnSync(browser, [
           "--headless", "--no-first-run", "--disable-background-networking",
           ...(width === 840 ? ["--force-dark-mode"] : []),
-          "--user-data-dir=" + join(directory, `profile-${w}-${h}`), "--force-device-scale-factor=1",
-          `--window-size=${w},${h}`, "--virtual-time-budget=500", "--dump-dom", pathToFileURL(page).href
+          "--user-data-dir=" + join(directory, "profile"), "--force-device-scale-factor=1",
+          `--window-size=${width + 80},${height + 200}`, "--virtual-time-budget=500", "--dump-dom", pathToFileURL(harness).href
         ], { windowsHide: true, encoding: "utf8", timeout: 30000 });
         assert.equal(result.status, 0, result.error?.message || result.stderr);
         const data = result.stdout.match(/<title>result-([a-zA-Z0-9+/=]+)<\/title>/);
@@ -549,10 +567,7 @@ for (const [width, height, role, phases = [""]] of [
       }
       for (const phase of phases) {
         writeFileSync(page, html.replace("<head>", `<head><script>(${fixture})("${role}", "${phase}")</script>`));
-        let actual = run(width, height);
-        if (actual.width !== width || actual.height !== height) {
-          actual = run(2 * width - actual.width, 2 * height - actual.height);
-        }
+        const actual = run();
         assert.deepEqual(actual, { width, height, issues: [] }, phase || title);
       }
     } finally {

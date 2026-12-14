@@ -299,6 +299,7 @@ impl Engine {
     }
 
     async fn drain_commands(&mut self) {
+        self.sync_bluetooth();
         while let Ok(command) = self.command_rx.try_recv() {
             match command {
                 EngineCommand::GetSnapshot(reply) => {

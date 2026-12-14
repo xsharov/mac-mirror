@@ -11,6 +11,8 @@ impl ReceivingState {
             return_handle,
             last_reliable_sequence: None,
             udp_timing: Default::default(),
+            #[cfg(target_os = "macos")]
+            bluetooth_motion: Default::default(),
             key_timing: Default::default(),
             pressed_buttons: HashSet::new(),
             layout_switch: Default::default(),
@@ -66,6 +68,8 @@ impl Engine {
             requested_at: tokio::time::Instant::now(),
             acknowledged: false,
             motion_idle_at: None,
+            #[cfg(windows)]
+            bluetooth_total: Default::default(),
             pressed_keys: HashSet::new(),
             pending_inputs: Vec::new(),
         });

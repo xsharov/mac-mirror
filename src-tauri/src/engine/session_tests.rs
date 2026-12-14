@@ -42,6 +42,7 @@ async fn failed_saves_keep_the_running_configuration_intact() {
                 windows_layout_switch: false,
                 linear_mouse_movement: false,
                 predict_mouse_movement: false,
+                bluetooth_mouse: false,
                 mirror_media_keys: true,
                 windows_text_shortcuts: true,
                 windows_russian_layout: true,
@@ -65,11 +66,13 @@ async fn keyboard_settings_flow_from_the_ui_to_the_engine_and_disk() {
         engine.update_settings(request).await.unwrap();
         assert_eq!(engine.snapshot.settings.mirror_media_keys, enabled);
         assert_eq!(engine.snapshot.settings.predict_mouse_movement, !enabled);
+        assert_eq!(engine.snapshot.settings.bluetooth_mouse, enabled);
         assert_eq!(engine.snapshot.settings.windows_text_shortcuts, enabled);
         assert_eq!(engine.snapshot.settings.windows_russian_layout, enabled);
         assert_eq!(engine.store.load().unwrap(), engine.snapshot.settings);
         payload["mirrorMediaKeys"] = serde_json::json!(!enabled);
         payload["predictMouseMovement"] = serde_json::json!(enabled);
+        payload["bluetoothMouse"] = serde_json::json!(!enabled);
         payload["windowsTextShortcuts"] = serde_json::json!(!enabled);
         payload["windowsRussianLayout"] = serde_json::json!(!enabled);
     }

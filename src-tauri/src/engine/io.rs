@@ -74,6 +74,10 @@ impl Engine {
                 diagnostics::elapsed(Timing::NetworkQueue, arrival.read_at.elapsed());
                 self.handle_input(address, datagram, arrival).await;
             }
+            #[cfg(target_os = "macos")]
+            NetworkEvent::BluetoothMotion(id, session, packet) => {
+                self.consume_bluetooth(id, session, packet);
+            }
             #[cfg(any(target_os = "macos", test))]
             NetworkEvent::ReturnEdge(handle) => {
                 if self
@@ -337,6 +341,14 @@ impl Engine {
                 }
             }
             WireMessage::Ping { nonce } => self.send_control(id, WireMessage::Pong { nonce }),
+            #[cfg(windows)]
+            WireMessage::BluetoothReady { session_id, nonce } => {
+                if self.valid_session(id, session_id)
+                    && let Some(link) = self.connections.get(&id).and_then(|c| c.bluetooth.as_ref())
+                {
+                    link.confirm(nonce);
+                }
+            }
             WireMessage::Pong { .. } => {}
             _ => {}
         }
@@ -402,6 +414,16 @@ impl Engine {
                 received_at,
                 !receiving.pressed_buttons.is_empty(),
             );
+            #[cfg(target_os = "macos")]
+            if self.settings.bluetooth_mouse
+                && let protocol::InputEvent::Pointer(protocol::PointerEvent::Motion {
+                    dx, dy, ..
+                }) = event
+                && !receiving.bluetooth_motion.udp(sequence, dx, dy)
+            {
+                diagnostics::count(Counter::BluetoothCovered);
+                return;
+            }
         } else {
             diagnostics::count(Counter::ReliableReceived);
             if receiving
@@ -548,6 +570,10 @@ impl Engine {
         };
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1);
+        #[cfg(windows)]
+        if self.settings.bluetooth_mouse {
+            self.publish_motion(id, transfer_id, sequence, event);
+        }
         let Some(sender) = self.udp_sender.as_ref() else {
             return;
         };

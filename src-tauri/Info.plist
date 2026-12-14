@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Mac Mirror uses Bluetooth LE to receive mouse movement from your connected Windows computer during Wi-Fi delays.</string>
   <key>NSAccessibilityUsageDescription</key>
   <string>Mac Mirror needs Accessibility access to control mouse and keyboard input.</string>
   <key>NSInputMonitoringUsageDescription</key>
