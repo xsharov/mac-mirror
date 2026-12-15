@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    motion_timing::source_interval,
+    motion_timing::elapsed_ms,
     pointer_motion::{Bounds, Point},
 };
 
@@ -26,17 +26,19 @@ struct Velocity {
     y: f64,
     span: Duration,
     count: u8,
+    sparse: bool,
 }
 
 impl Velocity {
     fn update(&mut self, time: u32, point: Point) -> bool {
         let last = self.sample.replace((time, point));
-        let Some((dt, base)) =
-            last.and_then(|(previous, base)| Some((source_interval(previous, time)?, base)))
+        let Some((interval, base)) =
+            last.and_then(|(previous, base)| Some((elapsed_ms(previous, time)?, base)))
         else {
             self.count = 0;
             return false;
         };
+        let dt = Duration::from_millis(u64::from(interval));
         if dt.is_zero() {
             if (point.x - base.x) * self.x + (point.y - base.y) * self.y < 0.0 {
                 self.count = 0;
@@ -50,11 +52,13 @@ impl Velocity {
         let y = (point.y - base.y) / ms;
         let speed = x.hypot(y);
         let old = self.x.hypot(self.y);
-        if !speed.is_finite() || speed < 0.12 || ms > 10.0 {
+        if !speed.is_finite() || speed < 0.12 || interval > 22 {
             self.count = 0;
             return false;
         }
+        let sparse = interval > 10;
         if self.count == 0
+            || self.sparse != sparse
             || x * self.x + y * self.y < 0.85 * speed * old
             || speed < old * 0.4
             || speed > old * 2.5
@@ -63,6 +67,7 @@ impl Velocity {
             self.y = y;
             self.span = dt;
             self.count = 1;
+            self.sparse = sparse;
         } else {
             let weight = ms / (ms + 5.0);
             self.x += weight * (x - self.x);
@@ -74,7 +79,11 @@ impl Velocity {
     }
 
     fn steady(&self) -> bool {
-        self.count >= 3 && self.span >= Duration::from_millis(6)
+        if self.sparse {
+            self.count >= 2
+        } else {
+            self.count >= 3 && self.span >= Duration::from_millis(6)
+        }
     }
 
     fn project(&self, base: Point, elapsed: Duration) -> Point {

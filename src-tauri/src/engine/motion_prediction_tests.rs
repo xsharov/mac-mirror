@@ -30,6 +30,48 @@ fn steady(end: Instant, point: Point, dx: f64, dy: f64) -> Prediction {
 }
 
 #[test]
+fn spaced_checkpoints_keep_gliding_through_a_network_stall_and_stop_on_idle() {
+    for interval in [12u64, 16, 20, 22] {
+        let start = Instant::now();
+        let mut p = Prediction::default();
+        for i in 0..=2 {
+            let t = i * interval;
+            let arrival = start + ms(t);
+            p.receive(
+                at(200. + t as f64, 100.),
+                t as u32 + 1,
+                arrival,
+                arrival,
+                &SCREEN,
+            );
+            assert_eq!(p.deadline().is_some(), i == 2);
+        }
+        let end = start + ms(2 * interval);
+        let target = p.confirmed;
+        let mut shown = target;
+        for offset in (16..=48).step_by(4) {
+            let next = p.tick(end + ms(offset), &SCREEN).unwrap().point;
+            assert!(next.x > shown.x && next.x <= target.x + LIMIT);
+            shown = next;
+        }
+        p.idle(end + ms(109));
+        assert_eq!(p.tick(end + ms(125), &SCREEN).unwrap().point, target);
+        assert!(p.deadline().is_none());
+    }
+}
+
+#[test]
+fn sparse_reversals_and_long_idle_do_not_predict() {
+    let start = Instant::now();
+    let mut p = Prediction::default();
+    for (time, x) in [(1, 100.), (17, 120.), (33, 100.), (56, 80.), (72, 60.)] {
+        let now = start + ms(time as u64);
+        p.receive(at(x, 100.), time, now, now, &SCREEN);
+        assert!(p.deadline().is_none());
+    }
+}
+
+#[test]
 fn silence_starts_a_short_decelerating_glide_with_a_radial_limit() {
     let end = Instant::now();
     let base = at(600., 300.);

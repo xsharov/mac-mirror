@@ -295,6 +295,7 @@ async fn advertise(channel: &Channel, status: &Status, streams: &mut Streams) ->
             _ = sleep(Duration::from_millis(500)) => continue,
         };
         let Some(packet) = packet else { continue };
+        let started_at = Instant::now();
         match timeout(
             Duration::from_millis(500),
             notify(&characteristic, &client, &packet),
@@ -307,7 +308,9 @@ async fn advertise(channel: &Channel, status: &Status, streams: &mut Streams) ->
                 return Ok(());
             }
         }
-        sleep(Duration::from_millis(5)).await;
+        if let Some(remaining) = Duration::from_millis(6).checked_sub(started_at.elapsed()) {
+            thread::sleep(remaining);
+        }
     }
 }
 

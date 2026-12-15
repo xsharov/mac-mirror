@@ -104,6 +104,20 @@ async fn keyboard_only_handoff_deduplicates_both_transports_and_waits_for_button
 }
 
 #[test]
+fn bluetooth_can_establish_idle_support_if_the_initial_udp_marker_arrives_late() {
+    let mut receiver = Receiver::default();
+    assert!(receiver.apply(2, 9, Total { x: 4., y: 0. }).is_some());
+    assert!(receiver.note_idle());
+    assert!(!receiver.udp(1, 0., 0.));
+    assert!(!receiver.note_idle());
+    let mut receiver = Receiver::default();
+    assert!(receiver.udp(1, 0., 0.));
+    assert!(receiver.note_idle());
+    assert!(receiver.apply(2, 9, Total { x: 4., y: 0. }).is_some());
+    assert!(!receiver.note_idle());
+}
+
+#[test]
 fn each_feature_requires_its_own_confirmation_after_subscribing() {
     let status = Status::default();
     status.set(7);

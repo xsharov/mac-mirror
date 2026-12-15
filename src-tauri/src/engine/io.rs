@@ -430,6 +430,10 @@ impl Engine {
                 diagnostics::count(Counter::BluetoothCovered);
                 return;
             }
+            #[cfg(target_os = "macos")]
+            if event == motion_timing::MOTION_IDLE {
+                receiving.bluetooth_motion.note_idle();
+            }
         } else {
             if receiving
                 .last_reliable_sequence

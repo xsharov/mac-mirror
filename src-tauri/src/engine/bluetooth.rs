@@ -40,10 +40,15 @@ pub(super) struct Receiver {
     total: Total,
     newest: Option<u64>,
     covered: Option<u64>,
+    idle_seen: bool,
 }
 
 #[cfg(any(target_os = "macos", test))]
 impl Receiver {
+    pub(super) fn note_idle(&mut self) -> bool {
+        !std::mem::replace(&mut self.idle_seen, true)
+    }
+
     pub(super) fn udp(&mut self, seq: u64, dx: f64, dy: f64) -> bool {
         if self.covered.is_some_and(|last| seq <= last) {
             return false;
@@ -331,6 +336,14 @@ impl Engine {
         let handle = receiving.return_handle;
         if let Some(emulation) = self.emulation.as_ref() {
             let event = crate::protocol::InputEvent::Pointer(motion);
+            if receiving.bluetooth_motion.note_idle()
+                && event != super::motion_timing::MOTION_IDLE
+                && let Err(error) =
+                    emulation.consume(super::motion_timing::MOTION_IDLE.into(), handle)
+            {
+                self.set_error(error);
+                return;
+            }
             match emulation.consume(event.into(), handle) {
                 Ok(()) => super::diagnostics::count(super::Counter::BluetoothApplied),
                 Err(error) => self.set_error(error),

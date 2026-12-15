@@ -47,7 +47,7 @@ pub(super) fn source_interval(previous: u32, current: u32) -> Option<Duration> {
     (ms <= 16).then(|| Duration::from_millis(u64::from(ms)))
 }
 
-fn elapsed_ms(previous: u32, current: u32) -> Option<u32> {
+pub(super) fn elapsed_ms(previous: u32, current: u32) -> Option<u32> {
     if previous == 0 || current == 0 {
         return None;
     }
