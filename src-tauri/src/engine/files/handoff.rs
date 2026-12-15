@@ -4,7 +4,7 @@ impl Engine {
             .settings
             .peers
             .iter()
-            .filter(|peer| peer.enabled && self.connection_key_for_peer(peer.id).is_some())
+            .filter(|peer| peer.enabled && self.desktop_connection(peer.id).is_some())
             .map(|peer| peer.edge)
             .collect::<Vec<_>>();
         if let Some(bridge) = self.file_bridge.as_ref()

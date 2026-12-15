@@ -31,11 +31,13 @@ impl Engine {
             return vec![self.peer_id_for_connection(receiving.device_id)];
         }
         if let Some(control) = self.control.as_ref() {
-            return vec![control.active_peer];
+            return self.desktop_connection(control.active_peer)
+                .map(|_| control.active_peer).into_iter().collect();
         }
         self.connections
-            .keys()
-            .map(|id| self.peer_id_for_connection(*id))
+            .values()
+            .filter(|connection| !connection.login_only)
+            .map(|connection| self.peer_id_for_connection(connection.key_id))
             .collect::<HashSet<_>>()
             .into_iter()
             .collect()

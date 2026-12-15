@@ -4,7 +4,7 @@ impl Engine {
             .settings
             .peers
             .iter()
-            .filter(|peer| peer.enabled && self.connection_key_for_peer(peer.id).is_some())
+            .filter(|peer| peer.enabled && self.desktop_connection(peer.id).is_some())
             .map(|peer| peer.edge)
             .collect::<Vec<_>>();
         let mut bridge = FileBridge::start(app, edges)?;
@@ -103,7 +103,7 @@ impl Engine {
         trigger: FileTransferTrigger,
     ) -> Result<FileTransferId, String> {
         let connection_id = self
-            .connection_key_for_peer(peer_id)
+            .desktop_connection(peer_id)
             .ok_or_else(|| "the destination device is not connected".to_owned())?;
         let session_id = self.connections[&connection_id].session_id;
         let items = quick_offer_items(&paths)?;

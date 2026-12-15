@@ -6,11 +6,13 @@ use super::{PROTOCOL_VERSION, ProtocolError, WireMessage};
 pub const MAX_HANDSHAKE_FRAME_SIZE: usize = 4096;
 pub const MAX_DEVICE_NAME_BYTES: usize = 256;
 const MEDIA_KEY_CAPABILITY: &[u8] = b"MMMK\x01";
+const LOGIN_REQUIRED: &[u8] = b"MMLG\x01";
 
 #[derive(Debug)]
 pub struct PeerHandshake {
     pub message: WireMessage,
     pub accepts_media_keys: bool,
+    pub awaiting_login: bool,
 }
 
 fn supports_capabilities(message: &WireMessage) -> bool {
@@ -71,10 +73,22 @@ where
         .deserialize_from(&mut remaining)?;
     validate(&message)?;
     let accepts_media_keys = supports_capabilities(&message) && remaining == MEDIA_KEY_CAPABILITY;
+    let awaiting_login =
+        matches!(message, WireMessage::AwaitingApproval) && remaining == LOGIN_REQUIRED;
     Ok(Some(PeerHandshake {
         message,
         accepts_media_keys,
+        awaiting_login,
     }))
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub async fn write_awaiting_login<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+) -> Result<(), ProtocolError> {
+    let mut payload = super::encode_wire_payload(&WireMessage::AwaitingApproval)?;
+    payload.extend_from_slice(LOGIN_REQUIRED);
+    super::write_payload(writer, &payload).await
 }
 
 pub async fn write_handshake_frame<W>(

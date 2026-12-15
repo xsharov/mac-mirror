@@ -149,6 +149,8 @@ pub enum PeerStatus {
     Disconnected,
     Connecting,
     AwaitingApproval,
+    AwaitingLogin,
+    SecureLogin,
     Connected,
     SendingInput,
     ReceivingInput,

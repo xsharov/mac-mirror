@@ -12,6 +12,7 @@ fn make_connection(
     let (control_tx, control_rx) = tokio_mpsc::channel(CONTROL_QUEUE);
     let tasks = spawn_connection_tasks(key_id, session_id, reader, writer, control_rx, event_tx);
     Connection {
+        login_only: false,
         bluetooth: None,
         key_id,
         remote_device_id: hello.device_id,
@@ -31,6 +32,7 @@ fn make_connection(
 enum ConnectError {
     Failed(String),
     Rejected(String),
+    AwaitingLogin,
 }
 
 async fn connect_peer(
@@ -92,6 +94,13 @@ async fn connect_peer(
         Failed(error)
     })?;
     match response.message {
+        WireMessage::AwaitingApproval if response.awaiting_login => {
+            #[cfg(windows)]
+            if let Some(key) = crate::startup::login_key(peer.id).map_err(Failed)? {
+                return boot::connect(reader.unsplit(writer), peer.id, address, event_tx, key).await;
+            }
+            Err(ConnectError::AwaitingLogin)
+        }
         WireMessage::Approved {
             session_id,
             device_id,
@@ -134,6 +143,7 @@ where
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "connection closed".to_owned())?;
         match response.message {
+            WireMessage::AwaitingApproval if response.awaiting_login => return Ok(response),
             WireMessage::AwaitingApproval => {
                 deadline = start + APPROVAL_TIMEOUT;
                 failure = "approval timed out";

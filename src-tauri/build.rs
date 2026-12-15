@@ -10,6 +10,14 @@ fn main() {
             .compile("mac_mirror_bluetooth");
         println!("cargo:rustc-link-lib=framework=CoreBluetooth");
         println!("cargo:rustc-link-lib=framework=Foundation");
+        let startup = "src/startup/services.m";
+        println!("cargo:rerun-if-changed={startup}");
+        cc::Build::new()
+            .file(startup)
+            .flag("-fobjc-arc")
+            .compile("mac_mirror_startup");
+        println!("cargo:rustc-link-lib=framework=ServiceManagement");
+        println!("cargo:rustc-link-lib=framework=SystemConfiguration");
     }
     let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");

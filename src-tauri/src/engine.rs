@@ -12,6 +12,8 @@ use std::{
 use futures::StreamExt;
 mod admission;
 mod bluetooth;
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) mod boot;
 #[cfg(target_os = "macos")]
 mod mac_activity;
 #[cfg(any(target_os = "macos", test))]
@@ -129,6 +131,12 @@ pub(crate) enum EngineCommand {
     AddPeer(PeerConfig, Sender<Result<DeviceId, String>>),
     UpdatePeer(PeerConfig, Sender<Result<(), String>>),
     RemovePeer(DeviceId, Sender<Result<(), String>>),
+    #[cfg(windows)]
+    SetLoginKey(
+        DeviceId,
+        Option<boot::channel::Key>,
+        Sender<Result<(), String>>,
+    ),
     Approve(uuid::Uuid, Sender<Result<(), String>>),
     Reject(uuid::Uuid, Sender<Result<(), String>>),
     UpdateSettings(crate::SettingsRequest, Sender<Result<(), String>>),
@@ -237,6 +245,7 @@ fn engine_thread(
 }
 
 struct Connection {
+    login_only: bool,
     bluetooth: Option<bluetooth::Link>,
     key_id: DeviceId,
     remote_device_id: DeviceId,

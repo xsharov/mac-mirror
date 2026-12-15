@@ -29,6 +29,10 @@ function fixture(role, phase) {
   let failInitial = phase === "escape";
   let delayedRead;
   const universalControl = { enabled: innerWidth >= 1000, managed: false };
+  const startup = { supported: true, enabled: false,
+    login: role === "sender" ? { atLogin: false, approvalRequired: false, updateRequired: false } : null };
+  const paired = new Set();
+  let denyStartup = false;
   let failControlWrite = false;
   let failControlRead = false;
   let wifiMode = "match";
@@ -89,7 +93,26 @@ function fixture(role, phase) {
       case "request_permissions":
         if (failRequest) throw new Error("Permission request failed");
         return { ...permissions };
-      case "get_startup_state": return { supported: role === "receiver", enabled: false };
+      case "get_startup_state": return startup;
+      case "set_startup_enabled": {
+        if (denyStartup) throw new Error("Approval cancelled");
+        const install = !startup.enabled && args.enabled;
+        startup.enabled = args.enabled;
+        if (startup.login) {
+          startup.login.atLogin = args.enabled;
+          startup.login.approvalRequired = install;
+          startup.login.updateRequired = false;
+          return { ...startup, login: { ...startup.login, code: install ? "a".repeat(32) : null } };
+        }
+        return startup;
+      }
+      case "open_startup_settings": return;
+      case "has_login_pairing": return paired.has(args.id);
+      case "set_login_pairing":
+        if (args.code === null) paired.delete(args.id);
+        else if (args.code === "a".repeat(32)) paired.add(args.id);
+        else throw new Error("Invalid code");
+        return;
       case "get_universal_control_state":
         if (failControlRead) throw new Error("Cannot read settings");
         return { ...universalControl };
@@ -273,6 +296,54 @@ function fixture(role, phase) {
         "Receiver did not start with the selected port and buffer");
       check(mic.disabled && find("#audioShareMicHint").textContent.includes("49152"), "Wrong listening port guidance");
     }
+    async function checkStartup() {
+      const mac = role === "sender";
+      const toggle = 'label[for="startupInput"]';
+      const input = find("#startupInput");
+      const changed = () => calls.filter(({name}) => name === "set_startup_enabled").length;
+      check(changed() === 0 && !input.disabled && !input.checked, "Startup changed automatically");
+      check(find("#startupTitle").textContent === (mac ? "Start with macOS" : "Start with Windows"), "Wrong startup label");
+      check(find("#loginPairing").hidden === mac && find("#macStartup").hidden !== mac, "Wrong login controls");
+      await click(toggle);
+      check(input.checked && changed() === 1, "Startup did not apply once");
+      if (mac) {
+        check(find("#startupHint").textContent.includes("FileVault"), "Missing FileVault limit");
+        check(find("#startupStatus").textContent.includes("Allow"), "Missing background permission");
+        check(find("#loginCode").textContent.split(" ").length === 8, "Missing grouped login code");
+        await click("#dismissCode");
+        check(!find("#loginCode").textContent && find("#loginCodePanel").hidden, "Secret still visible");
+        await click("#openStartup");
+        check(calls.some(({name}) => name === "open_startup_settings"), "Login Items not opened");
+        startup.login.approvalRequired = false;
+        startup.login.updateRequired = true;
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        await click("#repairStartup");
+        check(find("#repairStartup").hidden && find("#loginCodePanel").hidden, "Helper update changed the pairing");
+        check(!calls.some(({name}) => name === "has_login_pairing"), "Read a PC pairing on Mac");
+      } else {
+        const code = find("#loginPairCode");
+        const device = find("#loginPeer");
+        check(code.type === "password" && device.options.length === 4, "Missing paired device choice");
+        device.value = "2";
+        device.dispatchEvent(new Event("change"));
+        await settle();
+        code.value = "a".repeat(32);
+        code.dispatchEvent(new Event("input"));
+        await click("#savePairing");
+        check(paired.has("2") && code.value === "" && !find("#forgetPairing").hidden, "Code not saved for selected device");
+        await click("#forgetPairing");
+        check(!paired.size && find("#forgetPairing").hidden, "Pairing not removed");
+      }
+      denyStartup = true;
+      await click(toggle);
+      check(input.checked && !input.disabled && !find("#startupError").hidden, "Cancellation lost startup state");
+      denyStartup = false;
+      await click(toggle);
+      check(!input.checked && find("#startupError").hidden, "Startup toggle did not turn off");
+      check(!calls.some(({name}) => name === "update_settings"), "Startup restarted the app");
+    }
+
     async function checkUniversalControl() {
       const setting = find("#universalControlSetting");
       const input = find("#universalControlInput");
@@ -470,6 +541,7 @@ function fixture(role, phase) {
       find("#settingsTab").click();
       await settle();
       await checkUniversalControl();
+      await checkStartup();
       fits(".setup-grid");
       for (const item of document.querySelectorAll(".setup-card:not([hidden])")) {
         check(item.scrollWidth <= item.clientWidth, "Settings card needs horizontal scrolling");
@@ -606,7 +678,7 @@ for (const [width, height, role, phases = [""]] of [
           "--headless", "--no-first-run", "--disable-background-networking",
           ...(width === 840 ? ["--force-dark-mode"] : []),
           "--user-data-dir=" + join(directory, "profile"), "--force-device-scale-factor=1",
-          `--window-size=${width + 80},${height + 200}`, "--virtual-time-budget=500", "--dump-dom", pathToFileURL(harness).href
+          `--window-size=${width + 80},${height + 200}`, "--virtual-time-budget=900", "--dump-dom", pathToFileURL(harness).href
         ], { windowsHide: true, encoding: "utf8", timeout: 30000 });
         assert.equal(result.status, 0, result.error?.message || result.stderr);
         const data = result.stdout.match(/<title>result-([a-zA-Z0-9+/=]+)<\/title>/);

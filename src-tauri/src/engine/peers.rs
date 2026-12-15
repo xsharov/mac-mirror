@@ -169,10 +169,27 @@ impl Engine {
         Ok(())
     }
 
+    #[cfg(windows)]
+    async fn set_login_key(&mut self, id: DeviceId, key: Option<boot::channel::Key>) -> Result<(), String> {
+        let peer = self.settings.peer(id).ok_or("Device not found.")?.clone();
+        crate::startup::save_login_key(id, key)?;
+        self.cancel_connect(id);
+        if self.login_connection(id) {
+            self.disconnect(id, "Login pairing changed".into()).await;
+        } else if self.connection_key_for_peer(id).is_none() {
+            self.spawn_connect(peer);
+        }
+        Ok(())
+    }
+
     async fn remove_peer(&mut self, id: DeviceId) -> Result<(), String> {
         let mut settings = self.settings.clone();
         settings.remove_peer(id).ok_or("peer not found")?;
         self.persist(&settings)?;
+        #[cfg(windows)]
+        if let Err(error) = crate::startup::save_login_key(id, None) {
+            self.set_error(error);
+        }
         #[cfg(windows)]
         self.wake_targets.remove(&id);
         let connection_id = self.connection_key_for_peer(id);
@@ -279,7 +296,7 @@ impl Engine {
                 .settings
                 .peers
                 .iter()
-                .filter(|peer| peer.enabled && self.connection_key_for_peer(peer.id).is_some())
+                .filter(|peer| peer.enabled && self.desktop_connection(peer.id).is_some())
                 .map(|peer| peer.edge)
                 .collect::<Vec<_>>();
             if let Err(error) = bridge.configure_edges(edges) {
@@ -453,7 +470,7 @@ impl Engine {
         self.clipboard_error = None;
         let ids = self.connections.keys().copied().collect::<Vec<_>>();
         for id in ids {
-            if let Some(connection) = self.connections.get(&id) {
+            if let Some(connection) = self.connections.get(&id).filter(|c| !c.login_only) {
                 self.send_control(
                     id,
                     WireMessage::Clipboard {

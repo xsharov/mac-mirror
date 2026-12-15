@@ -92,7 +92,7 @@ impl Engine {
             return;
         };
         let Some(address) = self
-            .connection_key_for_peer(peer_id)
+            .desktop_connection(peer_id)
             .and_then(|id| self.connections.get(&id))
             .map(|connection| connection.udp_address)
         else {

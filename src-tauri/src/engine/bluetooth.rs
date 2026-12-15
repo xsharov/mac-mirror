@@ -160,7 +160,11 @@ impl Engine {
         let keyboard = self.settings.bluetooth_keyboard;
         let status = if !mouse && !keyboard {
             "off"
-        } else if self.connections.is_empty() {
+        } else if self
+            .connections
+            .values()
+            .all(|connection| connection.login_only)
+        {
             "waitingForPeer"
         } else if self.connections.len() > 1 {
             "multiplePeers"

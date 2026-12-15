@@ -10,7 +10,7 @@ impl Engine {
             return;
         };
         let Some(connection) = self
-            .connection_key_for_peer(transfer.peer_id)
+            .desktop_connection(transfer.peer_id)
             .and_then(|id| self.connections.get(&id))
         else {
             return;

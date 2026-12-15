@@ -52,6 +52,12 @@ impl Engine {
                 match result {
                     Ok(connection) => self.install_connection(connection).await,
                     Err(_) if self.connection_key_for_peer(id).is_some() => {}
+                    Err(ConnectError::AwaitingLogin) => {
+                        self.set_peer_status(id, PeerStatus::AwaitingLogin, None);
+                        if let Some(peer) = self.settings.peer(id).cloned() {
+                            self.schedule_connect(peer, RECONNECT_DELAY);
+                        }
+                    }
                     Err(ConnectError::Failed(error)) => self.disconnect(id, error).await,
                     Err(ConnectError::Rejected(error)) => {
                         self.set_peer_status(id, PeerStatus::Error, Some(error));
@@ -542,7 +548,8 @@ impl Engine {
                 control.pressed_keys.insert(key);
             }
         }
-        if matches!(event, protocol::InputEvent::Keyboard(_))
+        if self.login_connection(id)
+            || matches!(event, protocol::InputEvent::Keyboard(_))
             || matches!(
                 event,
                 protocol::InputEvent::Pointer(protocol::PointerEvent::Button { .. })

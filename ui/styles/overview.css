@@ -134,13 +134,13 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.mini-status:not(.audio-state, .is-offline), .audio-state.is-live, .state-connected,
+.mini-status:not(.audio-state, .is-offline), .audio-state.is-live, .state-connected, .state-secure-login,
 .state-sending-input, .state-receiving-input, .state-completed {
   color: var(--success);
   background: #20ddac21;
 }
 .mini-status.is-offline, .audio-state.is-error, .state-error, .state-failed { color: var(--danger); background: #ff6d9d21; }
-.state-connecting, .state-awaiting-approval { color: var(--warning); background: #ffbe6e21; }
+.state-connecting, .state-awaiting-approval, .state-awaiting-login { color: var(--warning); background: #ffbe6e21; }
 .address-block {
   display: grid;
   justify-items: start;

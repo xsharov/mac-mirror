@@ -10,6 +10,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 mod handshake;
 #[cfg(test)]
 pub use handshake::read_handshake_frame;
+#[cfg(any(target_os = "macos", test))]
+pub use handshake::write_awaiting_login;
 pub use handshake::{
     MAX_DEVICE_NAME_BYTES, MAX_HANDSHAKE_FRAME_SIZE, PeerHandshake, handshake_device_name,
     read_peer_handshake, validate_device_name, write_handshake_frame,

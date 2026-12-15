@@ -28,6 +28,18 @@
 }
 .toggle-row small, .shortcut-settings-heading small { display: block; font-size: 12px; margin-top: 2px; }
 .settings-card .button { margin-top: var(--gap); }
+#loginPairing .field, #loginPairing p, #macStartup p { margin-top: 8px; font-size: 12px; }
+.pairing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#loginCodePanel {
+  margin-top: 10px;
+  padding: 12px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#loginCode { display: block; margin-top: 10px; font-size: 14px; line-height: 1.5; letter-spacing: .04em; }
 .universal-control {
   margin-bottom: var(--gap);
   padding: 11px 12px;

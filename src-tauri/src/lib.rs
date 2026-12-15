@@ -313,6 +313,14 @@ fn open_donation() -> Result<(), String> {
 }
 
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().any(|arg| arg == "--login-window") {
+        if let Err(error) = engine::boot::run() {
+            eprintln!("Mac Mirror login receiver: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let builder = tauri::Builder::default();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
@@ -357,6 +365,9 @@ pub fn run() {
             toggle_monitor_input,
             startup::get_startup_state,
             startup::set_startup_enabled,
+            startup::open_startup_settings,
+            startup::has_login_pairing,
+            startup::set_login_pairing,
             universal_control::get_universal_control_state,
             universal_control::set_universal_control_enabled,
             audio_commands::get_audio_role,
@@ -424,7 +435,7 @@ pub fn run() {
             }
             tray::install(app)?;
             if let Some(window) = app.get_webview_window("main") {
-                if !recovering && std::env::args().any(|argument| argument == "--minimized") {
+                if !recovering && startup::minimized() {
                     let _ = window.hide();
                 } else {
                     let _ = window.show();

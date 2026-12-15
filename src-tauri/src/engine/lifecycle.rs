@@ -325,6 +325,11 @@ impl Engine {
                     let result = self.remove_peer(id).await;
                     let _ = reply.send(result);
                 }
+                #[cfg(windows)]
+                EngineCommand::SetLoginKey(id, key, reply) => {
+                    let result = self.set_login_key(id, key).await;
+                    let _ = reply.send(result);
+                }
                 EngineCommand::Approve(id, reply) => {
                     let result = self.approve(id).await;
                     let _ = reply.send(result);

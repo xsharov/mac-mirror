@@ -1,6 +1,7 @@
 {
   "bundle": {
     "resources": {
+      "macos/local.macmirror.desktop.boot.plist": "local.macmirror.desktop.boot.plist",
       "resources/m1ddc": "m1ddc",
       "resources/m1ddc.LICENSE": "m1ddc.LICENSE"
     }

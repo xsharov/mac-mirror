@@ -73,6 +73,17 @@ impl Engine {
             .map(|(id, _)| *id)
     }
 
+    fn login_connection(&self, id: DeviceId) -> bool {
+        self.connection_key_for_peer(id)
+            .and_then(|key| self.connections.get(&key))
+            .is_some_and(|connection| connection.login_only)
+    }
+
+    fn desktop_connection(&self, id: DeviceId) -> Option<DeviceId> {
+        self.connection_key_for_peer(id)
+            .filter(|key| !self.connections[key].login_only)
+    }
+
     fn peer_id_for_connection(&self, id: DeviceId) -> DeviceId {
         if self.settings.peer(id).is_some() {
             return id;
@@ -162,6 +173,13 @@ impl Engine {
 
     fn set_peer_status(&mut self, id: DeviceId, status: PeerStatus, error: Option<String>) {
         let id = self.peer_id_for_connection(id);
+        let status = if matches!(status, PeerStatus::Connected | PeerStatus::SendingInput)
+            && self.login_connection(id)
+        {
+            PeerStatus::SecureLogin
+        } else {
+            status
+        };
         if let Some(peer) = self
             .snapshot
             .peers

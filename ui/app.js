@@ -262,7 +262,7 @@
   }
 
   function renderOverview(snapshot) {
-    const connected = snapshot.peers.filter((peer) => ["connected", "sendingInput", "receivingInput", "sending_input", "receiving_input"].includes(peer.status)).length;
+    const connected = snapshot.peers.filter((peer) => ["connected", "secureLogin", "sendingInput", "receivingInput", "sending_input", "receiving_input"].includes(peer.status)).length;
     elements.deviceNameDisplay.textContent = snapshot.settings.deviceName;
     elements.connectedCount.textContent = connected;
     elements.configuredCount.textContent = snapshot.peers.length;
@@ -403,6 +403,7 @@
     renderOverview(snapshot);
     renderApprovals(snapshot.approvals);
     renderPeers(snapshot.peers, snapshot);
+    window.MacMirrorStartup.devices(snapshot.peers);
     window.MacMirrorMonitorSettings.render(snapshot.peers, state.monitors, elements.monitorBindings, updatePeer, escapeHtml);
     window.MacMirrorTransfers.render(snapshot.transfers, {
       state,
