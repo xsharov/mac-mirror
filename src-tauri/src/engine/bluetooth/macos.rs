@@ -21,6 +21,12 @@ pub(super) struct Radio {
 }
 
 impl Radio {
+    pub(super) fn feedback(&self, packet: &super::handoff::Feedback) {
+        if self.handle != 0 {
+            unsafe { mm_ble_feedback(self.handle as *mut c_void, packet.as_ptr(), packet.len()) };
+        }
+    }
+
     pub fn start(
         service: u128,
         status: Status,
@@ -96,4 +102,5 @@ unsafe extern "C" {
         motion: unsafe extern "C" fn(*const c_void, *const u8, usize),
     ) -> *mut c_void;
     fn mm_ble_stop(handle: *mut c_void);
+    fn mm_ble_feedback(handle: *mut c_void, bytes: *const u8, len: usize);
 }

@@ -84,6 +84,10 @@ impl Engine {
             NetworkEvent::BluetoothPacket(id, session, packet) => {
                 self.consume_bluetooth(id, session, packet).await;
             }
+            #[cfg(windows)]
+            NetworkEvent::BluetoothFeedback(id, session, packet) => {
+                self.receive_handoff(id, session, packet).await;
+            }
             #[cfg(any(target_os = "macos", test))]
             NetworkEvent::ReturnEdge(handle) => {
                 if self
@@ -209,6 +213,8 @@ impl Engine {
                 );
                 self.snapshot.controlled_by = Some(self.peer_id_for_connection(id));
                 self.set_peer_status(id, PeerStatus::ReceivingInput, None);
+                #[cfg(target_os = "macos")]
+                self.publish_handoff(id, transfer_id, bluetooth::Handoff::Ready);
                 self.send_control(
                     id,
                     WireMessage::Ack {
@@ -230,6 +236,10 @@ impl Engine {
                             && !control.acknowledged
                         {
                             control.acknowledged = true;
+                            diagnostics::event(
+                                "input.acknowledged",
+                                serde_json::json!({"waitMs":control.requested_at.elapsed().as_millis()}),
+                            );
                             Some((
                                 control.transfer_id,
                                 std::mem::take(&mut control.pending_inputs),
@@ -262,6 +272,7 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|c| c.active_peer == peer_id && c.transfer_id == transfer_id)
                     {
+                        diagnostics::event("input.return_received", serde_json::json!({}));
                         self.release_control().await;
                     }
                     if self

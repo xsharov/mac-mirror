@@ -246,7 +246,7 @@ fn engine_thread(
 
 struct Connection {
     login_only: bool,
-    bluetooth: Option<bluetooth::Link>,
+    bluetooth: Option<Box<bluetooth::Link>>,
     key_id: DeviceId,
     remote_device_id: DeviceId,
     remote_device_name: String,
@@ -290,6 +290,8 @@ enum NetworkEvent {
     Input(SocketAddr, InputDatagram, motion_timing::Arrival),
     #[cfg(target_os = "macos")]
     BluetoothPacket(DeviceId, SessionId, bluetooth::Packet),
+    #[cfg(windows)]
+    BluetoothFeedback(DeviceId, SessionId, bluetooth::Feedback),
     #[cfg(any(target_os = "macos", test))]
     ReturnEdge(EmulationHandle),
     InboundTransfer {

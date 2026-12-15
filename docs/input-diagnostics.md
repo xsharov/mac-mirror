@@ -52,6 +52,8 @@ Windows sends a zero-displacement, zero-timestamp motion datagram after handoff 
 
 Enable **Bluetooth LE mouse**, **Bluetooth LE keyboard** or both on the two machines with a single local connection. The `bluetooth.state` event reports the mouse in `state` and the keyboard in `keyboard`. Windows advertises a session-specific service. Mac subscribes and confirms a separate challenge for each enabled feature over the control connection. Each feature starts sending only after its own confirmation.
 
+With Bluetooth mouse enabled, macOS also sends authenticated ready and return signals over GATT when supported. TCP still carries both signals. On Windows, `bluetooth.handoff` means the Bluetooth copy won for the current handoff. Its `returning` flag distinguishes return from readiness. `input.acknowledged.waitMs` measures the time from the Windows handoff request to the first confirmation. Compare the Mac `input.return_edge` and Windows `input.return_received` timestamps only when the system clocks are synchronized.
+
 Compare these per-second counters during the same handoff.
 
 | Counter | Meaning |

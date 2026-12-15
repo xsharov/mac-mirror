@@ -13,7 +13,7 @@ pub(super) struct Channel {
     pub service: u128,
     key: LessSafeKey,
     keyboard: LessSafeKey,
-    proof: hmac::Key,
+    pub(super) proof: hmac::Key,
 }
 
 impl Channel {

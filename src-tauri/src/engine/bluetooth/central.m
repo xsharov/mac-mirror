@@ -148,6 +148,21 @@ void *mm_ble_start(const uint8_t *service, const uint8_t *characteristic, const 
     }
 }
 
+void mm_ble_feedback(void *handle, const uint8_t *bytes, size_t length) {
+    @autoreleasepool {
+        MMMouseCentral *link = (__bridge MMMouseCentral *)handle;
+        NSData *data = [NSData dataWithBytes:bytes length:length];
+        dispatch_async(link.queue, ^{
+            CBPeripheral *peer = link.peer;
+            CBCharacteristic *item = link.motion;
+            if (!link.context || !item.isNotifying || !(item.properties & CBCharacteristicPropertyWriteWithoutResponse)) return;
+            if (peer.state != CBPeripheralStateConnected || !peer.canSendWriteWithoutResponse) return;
+            if (data.length > [peer maximumWriteValueLengthForType:CBCharacteristicWriteWithoutResponse]) return;
+            [peer writeValue:data forCharacteristic:item type:CBCharacteristicWriteWithoutResponse];
+        });
+    }
+}
+
 void mm_ble_stop(void *handle) {
     @autoreleasepool {
         MMMouseCentral *link = (__bridge_transfer MMMouseCentral *)handle;

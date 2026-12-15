@@ -119,6 +119,12 @@ impl Engine {
             return;
         };
         if let Some(connection) = self.connections.get(&receiving.device_id) {
+            #[cfg(target_os = "macos")]
+            self.publish_handoff(
+                receiving.device_id,
+                receiving.transfer_id,
+                bluetooth::Handoff::Return,
+            );
             self.send_control(
                 receiving.device_id,
                 WireMessage::Leave {

@@ -7,9 +7,11 @@ use ::windows::{
             GattCharacteristicProperties, GattCommunicationStatus, GattLocalCharacteristic,
             GattLocalCharacteristicParameters, GattServiceProvider,
             GattServiceProviderAdvertisementStatus, GattServiceProviderAdvertisingParameters,
+            GattWriteRequest, GattWriteRequestedEventArgs,
         },
     },
-    Storage::Streams::DataWriter,
+    Foundation::{Deferral, TypedEventHandler},
+    Storage::Streams::{DataReader, DataWriter},
     Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
     core::{GUID, Result},
 };
@@ -23,7 +25,70 @@ use super::{
     packet::{CHARACTERISTIC, SIZE},
 };
 use crate::diagnostics::{self, Counter};
+use crate::engine::NetworkEvent;
 use crate::protocol::KeyboardEvent;
+
+#[derive(Clone)]
+pub(super) struct ReplyPath {
+    pub sender: mpsc::Sender<NetworkEvent>,
+    pub id: super::DeviceId,
+    pub session_id: super::SessionId,
+}
+
+impl ReplyPath {
+    fn receive(&self, request: GattWriteRequest) -> Result<()> {
+        let value = request.Value()?;
+        let mut bytes: super::Feedback = [0; 36];
+        if request.Offset()? == 0 && value.Length()? as usize == bytes.len() {
+            DataReader::FromBuffer(&value)?.ReadBytes(&mut bytes)?;
+            let _ = self.sender.try_send(NetworkEvent::BluetoothFeedback(
+                self.id,
+                self.session_id,
+                bytes,
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct PendingWrite(Deferral);
+
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        let _ = self.0.Complete();
+    }
+}
+
+struct Writes(GattLocalCharacteristic, i64);
+
+impl Writes {
+    fn listen(port: &GattLocalCharacteristic, path: ReplyPath, status: Status) -> Result<Self> {
+        let token = port.WriteRequested(&TypedEventHandler::<
+            GattLocalCharacteristic,
+            GattWriteRequestedEventArgs,
+        >::new(move |_, args| {
+            let args = args.ok()?;
+            let pending = PendingWrite(args.GetDeferral()?);
+            let path = path.clone();
+            let status = status.clone();
+            args.GetRequestAsync()?.when(move |result| {
+                if status.ready(Feature::Mouse)
+                    && let Ok(request) = result
+                {
+                    let _ = path.receive(request);
+                }
+                drop(pending);
+            })
+        }))?;
+        Ok(Self(port.clone(), token))
+    }
+}
+
+impl Drop for Writes {
+    fn drop(&mut self) {
+        let _ = self.0.RemoveWriteRequested(self.1);
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Update {
@@ -63,10 +128,23 @@ pub(super) struct Radio {
 }
 
 impl Radio {
-    pub fn start(channel: Channel, status: Status, mouse: bool, keyboard: bool) -> Self {
+    pub fn start(
+        channel: Channel,
+        status: Status,
+        mouse: bool,
+        keyboard: bool,
+        path: ReplyPath,
+    ) -> Self {
         let (latest, motion) = watch::channel(None);
         let (keys, key_rx) = mpsc::channel(32);
         let (confirmed, replies) = mpsc::channel(8);
+        if cfg!(test) {
+            return Self {
+                latest,
+                keys,
+                confirmed,
+            };
+        }
         let enabled = [
             mouse.then_some(Feature::Mouse),
             keyboard.then_some(Feature::Keyboard),
@@ -94,7 +172,9 @@ impl Radio {
                 {
                     runtime.block_on(async {
                         while streams.motion.has_changed().is_ok() {
-                            if let Err(error) = advertise(&channel, &worker, &mut streams).await {
+                            if let Err(error) =
+                                advertise(&channel, &worker, &mut streams, &path).await
+                            {
                                 log::warn!(
                                     "Bluetooth input service unavailable: {}",
                                     error.code().0
@@ -179,24 +259,46 @@ async fn wait_for_advertisement(
     Ok(started(read()?))
 }
 
-async fn advertise(channel: &Channel, status: &Status, streams: &mut Streams) -> Result<()> {
+async fn advertise(
+    channel: &Channel,
+    status: &Status,
+    streams: &mut Streams,
+    path: &ReplyPath,
+) -> Result<()> {
     let service = GattServiceProvider::CreateAsync(GUID::from_u128(channel.service))?.await?;
     if service.Error()? != BluetoothError::Success {
         status.set(6);
         return Ok(());
     }
     let provider = service.ServiceProvider()?;
-    let params = GattLocalCharacteristicParameters::new()?;
-    params.SetCharacteristicProperties(GattCharacteristicProperties::Notify)?;
-    let created = provider
-        .Service()?
-        .CreateCharacteristicAsync(GUID::from_u128(CHARACTERISTIC), &params)?
-        .await?;
-    if created.Error()? != BluetoothError::Success {
-        status.set(6);
-        return Ok(());
+    let mouse = streams.enabled.contains(&Feature::Mouse);
+    let mut replies = mouse;
+    let characteristic = loop {
+        let params = GattLocalCharacteristicParameters::new()?;
+        let mut properties = GattCharacteristicProperties::Notify;
+        if replies {
+            properties |= GattCharacteristicProperties::WriteWithoutResponse;
+        }
+        params.SetCharacteristicProperties(properties)?;
+        let created = provider
+            .Service()?
+            .CreateCharacteristicAsync(GUID::from_u128(CHARACTERISTIC), &params)?
+            .await?;
+        if created.Error()? == BluetoothError::Success {
+            break created.Characteristic()?;
+        }
+        if !replies {
+            status.set(6);
+            return Ok(());
+        }
+        replies = false;
+    };
+    let _writes = replies
+        .then(|| Writes::listen(&characteristic, path.clone(), status.clone()).ok())
+        .flatten();
+    if mouse && _writes.is_none() {
+        log::warn!("Bluetooth handoff feedback unavailable, keeping TCP handoffs");
     }
-    let characteristic = created.Characteristic()?;
     let options = GattServiceProviderAdvertisingParameters::new()?;
     options.SetIsConnectable(true)?;
     options.SetIsDiscoverable(true)?;

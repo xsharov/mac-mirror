@@ -6,6 +6,12 @@ use std::sync::{
 use super::{DeviceId, Engine, SessionId};
 use crate::protocol::PointerEvent;
 
+mod handoff;
+#[cfg(windows)]
+pub(super) use handoff::Feedback;
+#[cfg(target_os = "macos")]
+pub(super) use handoff::Handoff;
+
 #[cfg(target_os = "macos")]
 mod macos;
 mod packet;
@@ -132,10 +138,9 @@ pub(super) struct Link {
     status: Status,
     #[cfg(target_os = "macos")]
     channel: Channel,
-    #[cfg(target_os = "macos")]
-    _radio: Radio,
-    #[cfg(windows)]
     radio: Radio,
+    #[cfg(windows)]
+    proof: ring::hmac::Key,
 }
 
 #[cfg(windows)]
@@ -183,7 +188,19 @@ impl Engine {
                 );
                 let status = Status::default();
                 #[cfg(windows)]
-                let radio = Radio::start(channel, status.clone(), mouse, keyboard);
+                let proof = channel.proof.clone();
+                #[cfg(windows)]
+                let radio = Radio::start(
+                    channel,
+                    status.clone(),
+                    mouse,
+                    keyboard,
+                    windows::ReplyPath {
+                        sender: self.event_tx.clone(),
+                        id: connection.key_id,
+                        session_id: connection.session_id,
+                    },
+                );
                 #[cfg(target_os = "macos")]
                 let radio = Radio::start(
                     channel.service,
@@ -192,15 +209,14 @@ impl Engine {
                     connection.key_id,
                     connection.session_id,
                 );
-                connection.bluetooth = Some(Link {
+                connection.bluetooth = Some(Box::new(Link {
                     status,
                     #[cfg(target_os = "macos")]
                     channel,
-                    #[cfg(target_os = "macos")]
-                    _radio: radio,
                     #[cfg(windows)]
+                    proof,
                     radio,
-                });
+                }));
             }
             let link = connection.bluetooth.as_ref().unwrap();
             let label = |feature: Feature| {
