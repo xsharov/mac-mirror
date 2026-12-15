@@ -191,12 +191,12 @@
           <div class="audio-control-grid">
             <div class="audio-control-block audio-output">
               <div class="audio-control-label">
-                <label class="audio-control-title" for="audioVolume">Output volume</label>
+                <label class="audio-control-title" for="audioVolume">Mac audio gain</label>
                 <output id="audioVolumeValue" for="audioVolume">100%</output>
               </div>
               <div class="audio-volume-row">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6"/></svg>
-                <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100">
+                <input class="audio-volume" id="audioVolume" type="range" min="0" max="100" step="1" value="100" aria-describedby="audioGainHint">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h3l4 4V6L7 10H4v4Z"/><path d="M15 9a4 4 0 0 1 0 6m2.8-8.7a8 8 0 0 1 0 11.4"/></svg>
               </div>
             </div>
@@ -209,6 +209,7 @@
               </div>
             </div>
           </div>
+          <p id="audioGainHint">Use the Windows volume mixer to choose the output device and set playback volume for Mac Mirror.</p>
           <label class="toggle-row" for="audioShareMic">
             <span><strong>Share Windows microphone</strong><small id="audioShareMicHint" role="status"></small></span>
             <span class="switch"><input id="audioShareMic" type="checkbox" role="switch" aria-describedby="audioShareMicHint" disabled><span></span></span>

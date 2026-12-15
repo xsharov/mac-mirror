@@ -67,11 +67,11 @@ impl Display for PushError {
 impl Error for PushError {}
 
 #[derive(Clone)]
-pub struct OutputVolume {
+pub struct StreamGain {
     percent: Arc<AtomicU32>,
 }
 
-impl OutputVolume {
+impl StreamGain {
     pub fn new(percent: u32) -> Self {
         Self {
             percent: Arc::new(AtomicU32::new(percent)),
@@ -86,8 +86,15 @@ impl OutputVolume {
         self.percent.store(percent, Ordering::Relaxed);
     }
 
-    pub(crate) fn gain(&self) -> f32 {
-        self.percent() as f32 / 100.0
+    fn apply(&self, frames: &mut [[f32; 2]]) {
+        let percent = self.percent();
+        if percent == 100 {
+            return;
+        }
+        let gain = percent as f32 / 100.0;
+        for sample in frames.as_flattened_mut() {
+            *sample *= gain;
+        }
     }
 }
 
@@ -208,7 +215,7 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    pub fn start(buffer_milliseconds: u16, volume: OutputVolume) -> Result<Self, AudioError> {
+    pub fn start(buffer_milliseconds: u16, gain: StreamGain) -> Result<Self, AudioError> {
         let (packet_tx, packet_rx) = sync_channel(PACKET_QUEUE_CAPACITY);
         let (ready_tx, ready_rx) = sync_channel(1);
         let stats = Arc::new(Stats::new());
@@ -225,7 +232,7 @@ impl AudioOutput {
                     worker_stop,
                     ready_tx,
                     target_packets,
-                    volume,
+                    gain,
                 )
             })
             .map_err(|_| AudioError::ThreadSpawn)?;
@@ -280,5 +287,29 @@ impl AudioOutput {
 
     pub fn stop(&self) -> Result<(), AudioError> {
         self.inner.stop()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receiver_gain_scales_both_channels_of_each_new_block() {
+        let control = StreamGain::new(100);
+        let playback = control.clone();
+        let input = [[-1.0, 0.5], [0.25, -0.75]];
+        let render = || {
+            let mut frames = input;
+            playback.apply(&mut frames);
+            frames
+        };
+        assert_eq!(render(), input);
+        control.set_percent(50);
+        assert_eq!(render(), [[-0.5, 0.25], [0.125, -0.375]]);
+        control.set_percent(0);
+        assert_eq!(render(), [[0.0; 2]; 2]);
+        control.set_percent(100);
+        assert_eq!(render(), input);
     }
 }

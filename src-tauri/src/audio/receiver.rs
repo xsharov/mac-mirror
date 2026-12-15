@@ -1,5 +1,5 @@
 use super::allowlist::PeerAllowlist;
-use super::output::{AudioOutput, OutputVolume};
+use super::output::{AudioOutput, StreamGain};
 use audio_mirror_wire::microphone::{self, Request};
 use audio_mirror_wire::{MediaCommand, decode_packet, encode_media_command};
 use serde::Serialize;
@@ -17,7 +17,7 @@ pub struct ReceiverService {
     runtime: Arc<Mutex<RuntimeState>>,
     allowlist: Arc<PeerAllowlist>,
     settings_path: PathBuf,
-    volume: OutputVolume,
+    gain: StreamGain,
 }
 
 struct ServiceState {
@@ -96,7 +96,7 @@ impl ReceiverService {
             runtime: Arc::new(Mutex::new(RuntimeState::stopped())),
             allowlist: Arc::new(PeerAllowlist::load(allowlist_path)),
             settings_path,
-            volume: OutputVolume::new(volume_percent),
+            gain: StreamGain::new(volume_percent),
         }
     }
 
@@ -122,7 +122,7 @@ impl ReceiverService {
         let control_socket = socket
             .try_clone()
             .map_err(|error| format!("could not prepare UDP media controls: {error}"))?;
-        let audio = AudioOutput::start(buffer_milliseconds, self.volume.clone())
+        let audio = AudioOutput::start(buffer_milliseconds, self.gain.clone())
             .map_err(|error| error.to_string())?;
         self.allowlist.begin_session();
         {
@@ -168,7 +168,7 @@ impl ReceiverService {
             &self.settings_path,
             port,
             buffer_milliseconds,
-            self.volume.percent(),
+            self.gain.percent(),
         ) {
             let _ = worker.shutdown();
             self.set_start_error(error.clone());
@@ -209,7 +209,7 @@ impl ReceiverService {
             inner.last_buffer_milliseconds,
             volume_percent,
         )?;
-        self.volume.set_percent(volume_percent);
+        self.gain.set_percent(volume_percent);
         Ok(())
     }
 
@@ -413,7 +413,7 @@ impl ReceiverService {
             dropped_packets: audio.dropped_packets,
             buffered_milliseconds: audio.buffered_packets.saturating_mul(5),
             stream_resets: audio.stream_resets,
-            volume_percent: self.volume.percent(),
+            volume_percent: self.gain.percent(),
             media_controls_available: endpoint.is_some(),
             microphone_session: runtime
                 .request

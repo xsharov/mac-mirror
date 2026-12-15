@@ -12,6 +12,7 @@
 .audio-control-label output { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); }
 .audio-volume-row { height: 38px; margin-top: 10px; color: var(--muted); }
 .audio-volume-row svg { width: 20px; }
+#audioGainHint { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .audio-volume {
   display: block;
   min-width: 0;

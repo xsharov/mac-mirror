@@ -1,29 +1,32 @@
-use std::slice;
+use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
-use std::time::Instant;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, E_POINTER, ERROR_TIMEOUT, GetLastError, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient,
-    IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    ActivateAudioInterfaceAsync, DEVINTERFACE_AUDIO_RENDER, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioClient, IAudioRenderClient, WAVEFORMATEX,
 };
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize, StringFromIID,
 };
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
     WaitForSingleObject,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HRESULT, Interface, PCWSTR, Ref, implement, w};
 
 use super::jitter::JitterBuffer;
-use super::{AudioError, CHANNELS, OutputVolume, Packet, SAMPLE_RATE, Stats};
+use super::{AudioError, CHANNELS, Packet, SAMPLE_RATE, Stats, StreamGain};
 
 const WAIT_MILLISECONDS: u32 = 20;
 const BYTES_PER_SAMPLE: u16 = 4;
@@ -35,9 +38,9 @@ pub(crate) fn run(
     stop: Arc<AtomicBool>,
     ready: SyncSender<Result<(), AudioError>>,
     target_packets: usize,
-    volume: OutputVolume,
+    gain: StreamGain,
 ) -> Result<(), AudioError> {
-    let result = run_inner(packets, stats, stop, &ready, target_packets, &volume);
+    let result = run_inner(packets, stats, stop, &ready, target_packets, &gain);
     if let Err(error) = &result {
         let _ = ready.send(Err(error.clone()));
     }
@@ -50,7 +53,7 @@ fn run_inner(
     stop: Arc<AtomicBool>,
     ready: &SyncSender<Result<(), AudioError>>,
     target_packets: usize,
-    volume: &OutputVolume,
+    gain: &StreamGain,
 ) -> Result<(), AudioError> {
     let _com = ComApartment::enter()?;
     let mut mmcss = Mmcss::enter()?;
@@ -62,7 +65,7 @@ fn run_inner(
     let mut scratch = vec![[0.0_f32; 2]; buffer_frames];
     let mut jitter = JitterBuffer::new(stats, target_packets);
     drain_packets(&packets, &mut jitter);
-    output.write_available(&mut jitter, &mut scratch, volume)?;
+    output.write_available(&mut jitter, &mut scratch, gain)?;
     output.start()?;
     ready.send(Ok(())).map_err(|_| AudioError::WorkerExited)?;
     let worker_result = loop {
@@ -71,14 +74,8 @@ fn run_inner(
         }
         let wait = unsafe { WaitForSingleObject(output.event.handle, WAIT_MILLISECONDS) };
         drain_packets(&packets, &mut jitter);
-        if wait == WAIT_OBJECT_0 {
-            if let Err(error) = output.write_available(&mut jitter, &mut scratch, volume) {
-                break Err(error);
-            }
-            continue;
-        }
-        if wait == WAIT_TIMEOUT {
-            if let Err(error) = output.write_available(&mut jitter, &mut scratch, volume) {
+        if wait == WAIT_OBJECT_0 || wait == WAIT_TIMEOUT {
+            if let Err(error) = output.write_available(&mut jitter, &mut scratch, gain) {
                 break Err(error);
             }
             continue;
@@ -171,6 +168,40 @@ impl Drop for Event {
     }
 }
 
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct RenderActivation {
+    completed: SyncSender<()>,
+}
+
+#[allow(non_snake_case)]
+impl IActivateAudioInterfaceCompletionHandler_Impl for RenderActivation_Impl {
+    fn ActivateCompleted(
+        &self,
+        _: Ref<'_, IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        let _ = self.completed.try_send(());
+        Ok(())
+    }
+}
+
+fn activate_routed_output() -> windows::core::Result<IAudioClient> {
+    let (completed, ready) = sync_channel(1);
+    let handler: IActivateAudioInterfaceCompletionHandler = RenderActivation { completed }.into();
+    let path = unsafe { StringFromIID(&DEVINTERFACE_AUDIO_RENDER) }?;
+    let operation =
+        unsafe { ActivateAudioInterfaceAsync(PCWSTR(path.0), &IAudioClient::IID, None, &handler) };
+    unsafe { CoTaskMemFree(Some(path.0.cast())) };
+    let operation = operation?;
+    ready
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| HRESULT::from_win32(ERROR_TIMEOUT.0))?;
+    let mut status = HRESULT::default();
+    let mut interface = None;
+    unsafe { operation.GetActivateResult(&mut status, &mut interface) }?;
+    status.ok()?;
+    interface.ok_or(E_POINTER)?.cast()
+}
+
 struct WasapiOutput {
     render: Option<IAudioRenderClient>,
     client: IAudioClient,
@@ -181,13 +212,8 @@ struct WasapiOutput {
 
 impl WasapiOutput {
     fn open() -> Result<Self, AudioError> {
-        let enumerator: IMMDeviceEnumerator =
-            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-                .map_err(|error| native_error("create_device_enumerator", error))?;
-        let endpoint = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
-            .map_err(|error| native_error("get_default_output", error))?;
-        let client: IAudioClient = unsafe { endpoint.Activate(CLSCTX_ALL, None) }
-            .map_err(|error| native_error("activate_audio_client", error))?;
+        let client = activate_routed_output()
+            .map_err(|error| native_error("activate_routed_output", error))?;
         let mut default_period = 0_i64;
         unsafe { client.GetDevicePeriod(Some(&mut default_period), None) }
             .map_err(|error| native_error("get_device_period", error))?;
@@ -248,7 +274,7 @@ impl WasapiOutput {
         &mut self,
         jitter: &mut JitterBuffer,
         scratch: &mut [[f32; 2]],
-        volume: &OutputVolume,
+        gain: &StreamGain,
     ) -> Result<(), AudioError> {
         let padding = unsafe { self.client.GetCurrentPadding() }
             .map_err(|error| native_error("get_current_padding", error))?;
@@ -263,11 +289,13 @@ impl WasapiOutput {
         if frame_count > scratch.len() {
             return Err(AudioError::InvalidBufferSize);
         }
-        jitter.render(&mut scratch[..frame_count], Instant::now());
-        self.write(&scratch[..frame_count], volume.gain())
+        let frames = &mut scratch[..frame_count];
+        jitter.render(frames, Instant::now());
+        gain.apply(frames);
+        self.write(frames)
     }
 
-    fn write(&mut self, frames: &[[f32; 2]], gain: f32) -> Result<(), AudioError> {
+    fn write(&mut self, frames: &[[f32; 2]]) -> Result<(), AudioError> {
         let frame_count = u32::try_from(frames.len()).map_err(|_| AudioError::InvalidBufferSize)?;
         let render = self.render.as_ref().ok_or(AudioError::WorkerExited)?;
         let destination = unsafe { render.GetBuffer(frame_count) }
@@ -279,15 +307,13 @@ impl WasapiOutput {
                 code: -1,
             });
         }
-        let sample_count = frames
-            .len()
-            .checked_mul(usize::from(CHANNELS))
-            .ok_or(AudioError::InvalidBufferSize)?;
-        let output = unsafe { slice::from_raw_parts_mut(destination.cast::<f32>(), sample_count) };
-        for (source, destination) in frames.iter().zip(output.chunks_exact_mut(2)) {
-            destination[0] = source[0] * gain;
-            destination[1] = source[1] * gain;
-        }
+        unsafe {
+            ptr::copy_nonoverlapping(
+                frames.as_ptr().cast::<u8>(),
+                destination,
+                size_of_val(frames),
+            )
+        };
         unsafe { render.ReleaseBuffer(frame_count, 0) }
             .map_err(|error| native_error("release_render_buffer", error))
     }
@@ -323,6 +349,46 @@ fn native_error(stage: &'static str, error: windows::core::Error) -> AudioError 
 fn last_error(stage: &'static str) -> AudioError {
     AudioError::Native {
         stage,
-        code: windows::core::HRESULT::from_win32(unsafe { GetLastError().0 }).0,
+        code: HRESULT::from_win32(unsafe { GetLastError().0 }).0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Media::Audio::ISimpleAudioVolume;
+
+    #[test]
+    #[ignore = "requires an active Windows playback device"]
+    fn routed_playback_keeps_windows_mixer_settings() {
+        let _com = ComApartment::enter().unwrap();
+        let mut output = WasapiOutput::open().unwrap();
+        let session = unsafe { output.client.GetService::<ISimpleAudioVolume>() }.unwrap();
+        let levels = || unsafe {
+            (
+                session.GetMasterVolume().unwrap(),
+                session.GetMute().unwrap(),
+            )
+        };
+        let original = levels();
+        let gain = StreamGain::new(100);
+        let mut silence = JitterBuffer::new(Arc::new(Stats::new()), 4);
+        let mut scratch = vec![[0.0; 2]; output.buffer_frames as usize];
+        output
+            .write_available(&mut silence, &mut scratch, &gain)
+            .unwrap();
+        output.start().unwrap();
+        for percent in [0, 40, 100] {
+            gain.set_percent(percent);
+            assert_eq!(
+                unsafe { WaitForSingleObject(output.event.handle, 1000) },
+                WAIT_OBJECT_0
+            );
+            output
+                .write_available(&mut silence, &mut scratch, &gain)
+                .unwrap();
+            assert_eq!(levels(), original);
+        }
+        output.stop().unwrap();
     }
 }
