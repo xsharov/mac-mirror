@@ -37,6 +37,73 @@ fn swap_is_symmetric_for_both_sides_and_every_modifier_snapshot() {
 }
 
 #[test]
+fn swapped_control_backspace_deletes_words_and_restores_command_on_mac() {
+    use input_event::scancode::Linux::*;
+    let key = |code, state| shortcut_key_input(1, code as u32, state);
+    for (ctrl, command, windows_text_shortcuts) in [
+        (KeyLeftCtrl, KeyLeftMeta, false),
+        (KeyRightCtrl, KeyRightmeta, true),
+    ] {
+        let settings = AppSettings {
+            swap_command_control: true,
+            windows_text_shortcuts,
+            ..Default::default()
+        };
+        let mut receiver = ReceivingState::new(DeviceId::new(), 1, 1);
+        let mut send = |code, state| {
+            receiver.translate_input_for(key(code, state), &settings, ShortcutModifier::Meta)
+        };
+        assert_eq!(send(ctrl, 1), [key(command, 1)]);
+        assert_eq!(
+            send(KeyBackspace, 1),
+            [key(command, 0), key(KeyLeftAlt, 1), key(KeyBackspace, 1)]
+        );
+        for repeat in [1, 2] {
+            assert_eq!(send(KeyBackspace, repeat), [key(KeyBackspace, repeat)]);
+        }
+        assert_eq!(
+            send(KeyBackspace, 0),
+            [key(KeyBackspace, 0), key(KeyLeftAlt, 0), key(command, 1)]
+        );
+        assert_eq!(send(KeyT, 1), [key(KeyT, 1)]);
+        assert_eq!(send(KeyT, 0), [key(KeyT, 0)]);
+        send(KeyBackspace, 1);
+        assert_eq!(send(ctrl, 0), [key(KeyBackspace, 0), key(KeyLeftAlt, 0)]);
+        assert_eq!(send(KeyBackspace, 1), [key(KeyBackspace, 1)]);
+        assert_eq!(send(KeyBackspace, 0), [key(KeyBackspace, 0)]);
+    }
+}
+
+#[test]
+fn swapped_word_deletion_is_limited_to_control_on_mac() {
+    use ShortcutModifier::{Control, Meta};
+    use input_event::scancode::Linux::*;
+    for (native, swap_command_control, held, forwarded) in [
+        (Meta, false, KeyLeftMeta, KeyLeftMeta),
+        (Meta, true, KeyLeftMeta, KeyLeftCtrl),
+        (Meta, true, KeyLeftShift, KeyLeftShift),
+        (Control, true, KeyLeftCtrl, KeyLeftMeta),
+        (Control, true, KeyLeftMeta, KeyLeftCtrl),
+    ] {
+        let settings = AppSettings {
+            swap_command_control,
+            windows_layout_switch: false,
+            ..Default::default()
+        };
+        let mut receiver = ReceivingState::new(DeviceId::new(), 1, 1);
+        let mut send = |event| receiver.translate_input_for(event, &settings, native);
+        assert_eq!(
+            send(shortcut_key_input(1, held as u32, 1)),
+            [shortcut_key_input(1, forwarded as u32, 1)]
+        );
+        for state in [1, 0] {
+            let backspace = shortcut_key_input(2, KeyBackspace as u32, state);
+            assert_eq!(send(backspace), [backspace]);
+        }
+    }
+}
+
+#[test]
 fn full_swap_applies_once_and_preserves_held_modifiers_for_clicks_and_deferred_paste() {
     use input_event::scancode::Linux;
     let native = native_shortcut_modifier();

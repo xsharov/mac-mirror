@@ -21,6 +21,7 @@ const SHORTCUT_XKB_META_MASK: u32 = 1 << 6;
 #[derive(Default)]
 struct ClipboardShortcutState {
     windows_text_shortcuts: bool,
+    swapped_mac_control: bool,
     pressed_modifiers: u16,
     forwarded_modifiers: u16,
     pending_modifiers: u16,
@@ -117,7 +118,15 @@ impl ReceivingState {
         event: protocol::InputEvent,
         settings: &AppSettings,
     ) -> Vec<protocol::InputEvent> {
-        let native = native_shortcut_modifier();
+        self.translate_input_for(event, settings, native_shortcut_modifier())
+    }
+
+    fn translate_input_for(
+        &mut self,
+        event: protocol::InputEvent,
+        settings: &AppSettings,
+        native: ShortcutModifier,
+    ) -> Vec<protocol::InputEvent> {
         let (event, shortcuts) = if settings.swap_command_control {
             (
                 swap_command_control(event),
@@ -129,9 +138,10 @@ impl ReceivingState {
         } else {
             (event, settings.clipboard_shortcuts)
         };
-        self.shortcut_state.windows_text_shortcuts = cfg!(target_os = "macos")
-            && settings.windows_text_shortcuts
-            && !settings.swap_command_control;
+        let mac = native == ShortcutModifier::Meta;
+        self.shortcut_state.swapped_mac_control = mac && settings.swap_command_control;
+        self.shortcut_state.windows_text_shortcuts =
+            mac && settings.windows_text_shortcuts && !settings.swap_command_control;
         translate_layout_input(&mut self.layout_switch, event, settings)
             .into_iter()
             .flat_map(|event| self.shortcut_state.translate(event, shortcuts, native))
@@ -295,6 +305,14 @@ impl ClipboardShortcutState {
 
         let mut events = self.finish(time);
         if state != 0 {
+            if self.swapped_mac_control
+                && key == input_event::scancode::Linux::KeyBackspace as u32
+                && self.matches(ShortcutModifier::Meta)
+            {
+                let target = ShortcutTarget::new(key, SHORTCUT_LEFT_ALT);
+                events.extend(self.start(time, key, ShortcutModifier::Meta, target));
+                return events;
+            }
             if let Some(target) = self.text_target(key) {
                 events.extend(self.start(time, key, ShortcutModifier::Control, target));
                 return events;

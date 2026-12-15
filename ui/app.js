@@ -103,7 +103,7 @@
     byId("clipboardShortcutSettings").hidden = swapped;
     byId("windowsTextShortcutsSetting").hidden = !isMac || swapped;
     byId("swapCommandControlHint").textContent = isMac
-      ? "Incoming Ctrl becomes ⌘ and Win becomes Control, including clicks. Overrides copy, paste and Windows text shortcuts."
+      ? "Ctrl becomes ⌘ and Win becomes Control, including clicks. Ctrl+Backspace deletes the previous word. Overrides copy, paste and Windows text shortcuts."
       : "Incoming ⌘ becomes Ctrl and Control becomes Win, including clicks. Overrides copy and paste shortcuts.";
   }
   elements.swapCommandControlInput.addEventListener("change", renderModifierOptions);
