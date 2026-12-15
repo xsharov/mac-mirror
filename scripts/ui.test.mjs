@@ -33,6 +33,8 @@ function fixture(role, phase) {
     login: role === "sender" ? { atLogin: false, approvalRequired: false, updateRequired: false } : null };
   const paired = new Set();
   let denyStartup = false;
+  let denyCodeCopy = false;
+  const pairingCode = "0123456789abcdef".repeat(2);
   let failControlWrite = false;
   let failControlRead = false;
   let wifiMode = "match";
@@ -102,15 +104,19 @@ function fixture(role, phase) {
           startup.login.atLogin = args.enabled;
           startup.login.approvalRequired = install;
           startup.login.updateRequired = false;
-          return { ...startup, login: { ...startup.login, code: install ? "a".repeat(32) : null } };
+          return { ...startup, login: { ...startup.login, code: install ? pairingCode : null } };
         }
         return startup;
       }
       case "open_startup_settings": return;
+      case "copy_login_code":
+        if (denyCodeCopy) throw new Error("Cannot copy " + args.code);
+        copied = args.code;
+        return;
       case "has_login_pairing": return paired.has(args.id);
       case "set_login_pairing":
         if (args.code === null) paired.delete(args.id);
-        else if (args.code === "a".repeat(32)) paired.add(args.id);
+        else if (args.code === pairingCode) paired.add(args.id);
         else throw new Error("Invalid code");
         return;
       case "get_universal_control_state":
@@ -306,12 +312,23 @@ function fixture(role, phase) {
       check(find("#loginPairing").hidden === mac && find("#macStartup").hidden !== mac, "Wrong login controls");
       await click(toggle);
       check(input.checked && changed() === 1, "Startup did not apply once");
+      check(!calls.some(({name}) => name === "copy_login_code"), "Pairing code copied without a click");
       if (mac) {
         check(find("#startupHint").textContent.includes("FileVault"), "Missing FileVault limit");
         check(find("#startupStatus").textContent.includes("Allow"), "Missing background permission");
         check(find("#loginCode").textContent.split(" ").length === 8, "Missing grouped login code");
+        const copy = find("#copyLoginCode");
+        const error = find("#copyCodeError");
+        denyCodeCopy = true;
+        await click("#copyLoginCode");
+        check(!error.hidden && !error.textContent.includes(pairingCode) && !copy.disabled, "Failed copy exposed the code or blocked retry");
+        denyCodeCopy = false;
+        await click("#copyLoginCode");
+        check(copied === pairingCode && copy.textContent === "Copied" && error.hidden, "Copy did not preserve the raw pairing code");
         await click("#dismissCode");
         check(!find("#loginCode").textContent && find("#loginCodePanel").hidden, "Secret still visible");
+        copy.click();
+        check(copy.disabled && copy.textContent === "Copy code" && calls.filter(({name}) => name === "copy_login_code").length === 2, "Dismissed code can still be copied");
         await click("#openStartup");
         check(calls.some(({name}) => name === "open_startup_settings"), "Login Items not opened");
         startup.login.approvalRequired = false;
@@ -328,7 +345,7 @@ function fixture(role, phase) {
         device.value = "2";
         device.dispatchEvent(new Event("change"));
         await settle();
-        code.value = "a".repeat(32);
+        code.value = pairingCode;
         code.dispatchEvent(new Event("input"));
         await click("#savePairing");
         check(paired.has("2") && code.value === "" && !find("#forgetPairing").hidden, "Code not saved for selected device");

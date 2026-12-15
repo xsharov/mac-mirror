@@ -1,7 +1,12 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::{Mutex, TryLockError};
 
-use objc2::{exception, rc::autoreleasepool};
+use objc2::{exception, rc::autoreleasepool, runtime::ProtocolObject};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardTypeString,
+    NSPasteboardWriting,
+};
+use objc2_foundation::{NSArray, NSString, ns_string};
 
 #[derive(Default)]
 pub(crate) struct Pasteboard {
@@ -9,6 +14,39 @@ pub(crate) struct Pasteboard {
 }
 
 static GENERAL: Mutex<Pasteboard> = Mutex::new(Pasteboard { observation: None });
+
+fn login_code_type() -> &'static NSString {
+    ns_string!("local.macmirror.desktop.pairing-code")
+}
+
+pub(crate) fn can_share(board: &NSPasteboard) -> bool {
+    board
+        .types()
+        .is_some_and(|types| !types.containsObject(login_code_type()))
+}
+
+pub(crate) fn copy_login_code(code: &str) -> Result<(), String> {
+    access(|_| write_login_code(&NSPasteboard::generalPasteboard(), code))
+}
+
+fn write_login_code(board: &NSPasteboard, code: &str) -> Result<(), String> {
+    if code.len() != 32 || !code.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Invalid pairing code.".into());
+    }
+    let item = NSPasteboardItem::new();
+    if !item.setString_forType(ns_string!(""), login_code_type())
+        || !item.setString_forType(ns_string!(""), ns_string!("org.nspasteboard.ConcealedType"))
+        || !item.setString_forType(&NSString::from_str(code), unsafe { NSPasteboardTypeString })
+    {
+        return Err("Could not prepare the pairing code for copying.".into());
+    }
+    let writer: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*item);
+    board.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
+    if !board.writeObjects(&NSArray::from_slice(&[writer])) {
+        return Err("Could not copy the pairing code.".into());
+    }
+    Ok(())
+}
 
 fn guarded<T>(
     state: &mut Pasteboard,
@@ -45,7 +83,26 @@ pub(crate) fn try_access<T>(
 mod tests {
     use super::*;
     use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSArray, NSString};
+
+    #[test]
+    fn pairing_code_is_pasteable_but_excluded_from_clipboard_sharing() {
+        access(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let text = unsafe { NSPasteboardTypeString };
+            let code = "0123456789abcdef".repeat(2);
+            write_login_code(&board, &code)?;
+            assert!(!can_share(&board));
+            assert_eq!(board.stringForType(text).unwrap().to_string(), code);
+            assert!(write_login_code(&board, "invalid").is_err());
+            assert!(!can_share(&board));
+            board.clearContents();
+            assert!(board.setString_forType(ns_string!("regular copy"), text));
+            assert!(can_share(&board));
+            let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn appkit_range_exception_is_contained_and_the_next_access_succeeds() {

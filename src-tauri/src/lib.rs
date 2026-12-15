@@ -365,6 +365,7 @@ pub fn run() {
             toggle_monitor_input,
             startup::get_startup_state,
             startup::set_startup_enabled,
+            startup::copy_login_code,
             startup::open_startup_settings,
             startup::has_login_pairing,
             startup::set_login_pairing,

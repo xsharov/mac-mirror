@@ -298,6 +298,10 @@ fn read_update(
 }
 
 fn read_payload(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
+    #[cfg(target_os = "macos")]
+    if !crate::pasteboard::can_share(&objc2_app_kit::NSPasteboard::generalPasteboard()) {
+        return None;
+    }
     if let Ok(text) = clipboard.get_text() {
         return Some(ClipboardPayload::Text(text));
     }

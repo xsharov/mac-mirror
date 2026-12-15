@@ -99,6 +99,19 @@ pub async fn set_startup_enabled(
 }
 
 #[tauri::command]
+pub fn copy_login_code(code: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::pasteboard::copy_login_code(&code)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = code;
+        Err("Pairing codes are generated on the Mac.".into())
+    }
+}
+
+#[tauri::command]
 pub fn open_startup_settings() {
     #[cfg(target_os = "macos")]
     macos::open_settings();

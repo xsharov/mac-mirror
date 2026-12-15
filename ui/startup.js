@@ -10,9 +10,13 @@
   const status = byId("startupStatus");
   const repair = byId("repairStartup");
   const open = byId("openStartup");
+  const copy = byId("copyLoginCode");
+  const copyError = byId("copyCodeError");
+  const loginCode = byId("loginCode");
   const mac = /mac/i.test(navigator.platform);
   let busy = false;
   let hideTimer;
+  let copyTimer;
 
   function showError(element, cause) {
     element.textContent = String(cause?.message || cause || "Could not change startup setting");
@@ -21,9 +25,32 @@
 
   function dismissCode() {
     clearTimeout(hideTimer);
-    byId("loginCode").textContent = "";
+    clearTimeout(copyTimer);
+    copy.textContent = "Copy code";
+    copy.disabled = true;
+    copyError.hidden = true;
+    loginCode.textContent = "";
     byId("loginCodePanel").hidden = true;
   }
+
+  copy.addEventListener("click", async () => {
+    const displayed = loginCode.textContent;
+    if (!displayed || copy.disabled) return;
+    clearTimeout(copyTimer);
+    copy.disabled = true;
+    copyError.hidden = true;
+    copy.textContent = "Copy code";
+    try {
+      await invoke("copy_login_code", { code: displayed.replaceAll(" ", "") });
+      if (loginCode.textContent !== displayed) return;
+      copy.textContent = "Copied";
+      copyTimer = setTimeout(() => { copy.textContent = "Copy code"; }, 2000);
+    } catch {
+      if (loginCode.textContent === displayed) showError(copyError, "Could not copy the code. Try again.");
+    } finally {
+      if (loginCode.textContent === displayed) copy.disabled = false;
+    }
+  });
 
   function render(result) {
     row.hidden = !result.supported;
@@ -41,7 +68,8 @@
     if (!result.enabled) dismissCode();
     if (code) {
       dismissCode();
-      byId("loginCode").textContent = code.match(/.{1,4}/g).join(" ");
+      loginCode.textContent = code.match(/.{1,4}/g).join(" ");
+      copy.disabled = false;
       byId("loginCodePanel").hidden = false;
       hideTimer = setTimeout(dismissCode, 300000);
       byId("loginCodePanel").scrollIntoView({ block: "nearest" });

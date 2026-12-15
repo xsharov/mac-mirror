@@ -320,9 +320,13 @@
                 <p id="startupStatus" role="status"></p>
                 <div id="loginCodePanel" hidden>
                   <strong>Pair this Mac</strong>
-                  <p>Type this code on your PC under Settings → Mac login screen. Keep it private. It is shown only once.</p>
+                  <p>This code is shown once. Copy it locally and transfer it securely to Settings → Mac login screen on your PC. Mac Mirror won’t sync it.</p>
                   <code id="loginCode"></code>
-                  <button class="button button-compact button-secondary" type="button" id="dismissCode">Done</button>
+                  <div class="pairing-actions">
+                    <button class="button button-compact button-primary" type="button" id="copyLoginCode" aria-live="polite">Copy code</button>
+                    <button class="button button-compact button-secondary" type="button" id="dismissCode">Done</button>
+                  </div>
+                  <p class="peer-error" id="copyCodeError" role="alert" hidden></p>
                 </div>
                 <button class="button button-compact button-secondary" type="button" id="repairStartup" hidden>Update login helper</button>
                 <button class="button button-compact button-secondary" type="button" id="openStartup" hidden>Open Login Items</button>
@@ -331,7 +335,7 @@
             </div>
             <section id="loginPairing" class="shortcut-settings shortcut-settings-heading" hidden>
               <strong>Mac login screen</strong>
-              <small>Enable Start with macOS on your Mac. Enter the pairing code here. Type your Mac password only when Devices shows Secure Login.</small>
+              <small>Enable Start with macOS on your Mac. Paste the pairing code here. Type your Mac password only when Devices shows Secure Login.</small>
               <label class="field"><span>Mac</span><select id="loginPeer"></select></label>
               <label class="field"><span>Pairing code</span><input id="loginPairCode" type="password" maxlength="48" autocomplete="new-password" spellcheck="false" placeholder="32 characters"></label>
               <div class="pairing-actions">
